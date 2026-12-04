@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { createApp } from '../src/app.ts';
+import { exposedWithoutPassword } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { insertItem } from '../src/repo.ts';
 import { FAKE, fakeFetch } from './helpers.ts';
@@ -24,13 +25,13 @@ function fakeGateway() {
   return g;
 }
 
-async function boot() {
+async function boot(extra: { panelPassword?: string } = {}) {
   // As credenciais de teste entram pelo ambiente, como entram a partir do .env.
   process.env.SHOPEE_APP_ID = FAKE.shopee.appId;
   process.env.SHOPEE_APP_SECRET = 'segredo-super-secreto-xyz9';
   process.env.MAGALU_STORE = FAKE.magalu.store;
   const { fetchFn } = fakeFetch(() => ({}));
-  const ctxApp = await createApp({ db: openDb(':memory:'), gateway: fakeGateway(), fetchFn });
+  const ctxApp = await createApp({ db: openDb(':memory:'), gateway: fakeGateway(), fetchFn, ...extra });
   return ctxApp;
 }
 
@@ -175,6 +176,31 @@ test('fila: edita, valida categoria e recusa enviar sem WhatsApp conectado', asy
   assert.match(enviar.json().error, /destino|conectado/i);
   assert.equal((await app.inject({ method: 'DELETE', url: `/api/queue/${item.id}` })).statusCode, 200);
   await app.close();
+});
+
+test('na nuvem: com senha o painel exige login, e o /healthz fica aberto', async () => {
+  const { app } = await boot({ panelPassword: 'senha-longa-de-teste' });
+  const basic = (pass: string) => ({ authorization: 'Basic ' + Buffer.from(`qualquer:${pass}`).toString('base64') });
+
+  const saude = await app.inject({ url: '/healthz' });
+  assert.equal(saude.statusCode, 200);
+  assert.deepEqual(saude.json(), { ok: true });
+  assert.equal(saude.body.includes('wa'), false, 'o /healthz não revela nada do painel');
+
+  assert.equal((await app.inject({ url: '/' })).statusCode, 401, 'sem senha');
+  assert.equal((await app.inject({ url: '/api/state' })).statusCode, 401);
+  assert.equal((await app.inject({ url: '/api/settings', headers: basic('errada') })).statusCode, 401, 'senha errada');
+  assert.equal((await app.inject({ url: '/api/state', headers: basic('senha-longa-de-teste') })).statusCode, 200);
+  assert.equal((await app.inject({ url: '/', headers: basic('senha-longa-de-teste') })).statusCode, 200);
+  await app.close();
+});
+
+test('painel exposto na rede sem senha é recusado; local sem senha continua valendo', () => {
+  assert.equal(exposedWithoutPassword('0.0.0.0', ''), true);
+  assert.equal(exposedWithoutPassword('192.168.0.10', ''), true);
+  assert.equal(exposedWithoutPassword('0.0.0.0', 'uma-senha'), false);
+  assert.equal(exposedWithoutPassword('127.0.0.1', ''), false);
+  assert.equal(exposedWithoutPassword('localhost', ''), false);
 });
 
 test('rejeita Host que não é local (proteção contra DNS rebinding)', async () => {

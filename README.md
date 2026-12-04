@@ -55,6 +55,10 @@ patches/                 correção do Baileys para enviar mídia a canais
 spikes/                  scripts de teste da Fase 0
 ```
 
+## Rodar na nuvem (24 horas)
+
+Para a automação seguir enviando com o computador desligado e atualizar a cada push no GitHub, veja [DEPLOY.md](DEPLOY.md): Docker, disco persistente em `/data`, senha obrigatória no painel e a Cloudflare na frente.
+
 ## Segurança
 
 - O painel escuta só em `127.0.0.1` e recusa cabeçalhos `Host` que não sejam locais. Para expor na rede, defina `HOST` e `PANEL_PASSWORD`.

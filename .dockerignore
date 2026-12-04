@@ -1,0 +1,17 @@
+# Segredos e sessão nunca entram na imagem
+.env
+.env.*
+CLAUDE.md
+.wa-auth
+data
+
+# Peso morto
+.git
+.github
+.claude
+node_modules
+spikes
+test
+*.md
+Dockerfile
+.dockerignore

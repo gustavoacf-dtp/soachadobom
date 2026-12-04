@@ -1,5 +1,12 @@
 import { createApp } from './app.ts';
-import { HOST, PANEL_PASSWORD, PORT } from './config.ts';
+import { DATA_DIR, exposedWithoutPassword, HOST, PANEL_PASSWORD, PORT, WA_AUTH_DIR } from './config.ts';
+
+// Na nuvem o painel fica na internet e controla o WhatsApp: sem senha, não sobe.
+if (exposedWithoutPassword(HOST, PANEL_PASSWORD)) {
+  console.error(`ERRO: HOST=${HOST} deixa o painel acessível pela rede, mas PANEL_PASSWORD não está definida.`);
+  console.error('Defina PANEL_PASSWORD (uma senha longa) no ambiente ou no .env e suba de novo.');
+  process.exit(1);
+}
 
 const { app, gateway, scheduler } = await createApp({ logger: { level: 'warn' } });
 
@@ -7,10 +14,12 @@ scheduler.start();
 await app.listen({ host: HOST, port: PORT });
 
 console.log(`Só Achado Bom - Guto e Ka: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-console.log('Automação começa PAUSADA: nada é enviado até você retomar no painel.');
-if (HOST !== '127.0.0.1' && HOST !== 'localhost' && !PANEL_PASSWORD) {
-  console.warn('ATENÇÃO: o painel está exposto na rede sem senha. Defina PANEL_PASSWORD no .env.');
-}
+console.log(`Dados em ${DATA_DIR}; sessão do WhatsApp em ${WA_AUTH_DIR}`);
+console.log(
+  scheduler.getSchedule().running
+    ? 'Automação LIGADA, como você deixou: os envios seguem o horário e o intervalo programados.'
+    : 'Automação PAUSADA: nada é enviado até você retomar no painel.',
+);
 
 // Conecta ao WhatsApp em segundo plano (reaproveita a sessão salva; mostra QR Code se precisar).
 void gateway.start();

@@ -64,6 +64,8 @@ function validationFor(a: AffiliateSettings): Record<StoreId, { ok: boolean; not
 }
 
 export interface AppOptions {
+  /** Senha do painel (HTTP Basic, qualquer usuário). Padrão: PANEL_PASSWORD do ambiente. */
+  panelPassword?: string;
   db?: Db;
   gateway?: WhatsAppGateway;
   fetchFn?: typeof fetch;
@@ -130,16 +132,19 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   // Proteções do painel: só aceita Host local (contra DNS rebinding) e, se houver senha, exige login.
+  // /healthz fica aberto para o serviço de hospedagem saber se o app está de pé (não revela nada).
+  const panelPassword = opts.panelPassword ?? PANEL_PASSWORD;
   app.addHook('onRequest', async (req, reply) => {
+    if (req.url === '/healthz') return;
     if (HOST === '127.0.0.1' || HOST === 'localhost') {
       const host = (req.headers.host ?? '').toLowerCase();
       if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return reply.code(403).send({ error: 'Host não permitido.' });
     }
-    if (PANEL_PASSWORD) {
+    if (panelPassword) {
       const header = req.headers.authorization ?? '';
       const given = header.startsWith('Basic ') ? Buffer.from(header.slice(6), 'base64').toString().split(':').slice(1).join(':') : '';
       const a = crypto.createHash('sha256').update(given).digest();
-      const b = crypto.createHash('sha256').update(PANEL_PASSWORD).digest();
+      const b = crypto.createHash('sha256').update(panelPassword).digest();
       if (!crypto.timingSafeEqual(a, b)) {
         return reply.code(401).header('WWW-Authenticate', 'Basic realm="Só Achado Bom"').send('Autenticação necessária');
       }
@@ -162,6 +167,7 @@ export async function createApp(opts: AppOptions = {}) {
     tz: APP_TZ,
   });
 
+  app.get('/healthz', async () => ({ ok: true }));
   app.get('/api/state', async () => snapshot());
   app.get('/api/categories', async () => ({ categories: CATEGORY_OPTIONS }));
 
