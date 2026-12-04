@@ -96,7 +96,7 @@ export function createSupervisor(d: SupervisorDeps) {
       try {
         await registerOrigin(d.workerUrl, d.tunnelSecret, url, d.fetchFn);
         log('Endereço do túnel enviado ao Worker.');
-        void verifyPanel(6);
+        void verifyPanel(12);
         return;
       } catch (e) {
         log(`Não consegui registrar o túnel no Worker: ${(e as Error).message}. Tentando de novo em ${Math.round((d.retryMs * attempt) / 1000)} s.`);
@@ -114,7 +114,10 @@ export function createSupervisor(d: SupervisorDeps) {
     }
   }
 
-  /** Confere Worker → túnel → app. `tries` > 1: o túnel recém-criado pode levar alguns segundos para responder. */
+  /**
+   * Confere Worker → túnel → app. `tries` > 1: um túnel recém-criado pode levar mais de um minuto para a
+   * Cloudflare enxergá-lo (visto na prática), então a primeira checagem espera até ~2 minutos.
+   */
   async function verifyPanel(tries: number): Promise<void> {
     for (let i = 0; i < tries && !stopped; i++) {
       const result = await checkPanelViaWorker(d.workerUrl, d.fetchFn);
@@ -131,12 +134,12 @@ export function createSupervisor(d: SupervisorDeps) {
         log('O Worker ainda não tem o segredo TUNNEL_SECRET (cadastre em Variáveis e segredos, na Cloudflare) ou não recebeu o registro.');
         return;
       }
-      if (i < tries - 1) await sleep(5000);
+      if (i < tries - 1) await sleep(10_000);
     }
     // Não respondeu: se o app local está bem, o problema é o túnel; reiniciar costuma resolver.
     if (!stopped && tunnel && (await localAppHealthy())) {
       badChecks++;
-      log(`O painel não respondeu pelo Worker (${badChecks}/2).`);
+      log(`O painel ainda não respondeu pelo Worker (${badChecks}/2): um túnel novo às vezes demora a aparecer. Confiro de novo em alguns minutos.`);
       if (badChecks >= 2) {
         badChecks = 0;
         log('Reiniciando o túnel.');
