@@ -13,9 +13,10 @@ if (exposedWithoutPassword(HOST, PANEL_PASSWORD, TUNNEL_SECRET)) {
   process.exit(1);
 }
 
-const { app, gateway, scheduler } = await createApp({ logger: { level: 'warn' } });
+const { app, gateway, scheduler, discovery } = await createApp({ logger: { level: 'warn' } });
 
 scheduler.start();
+discovery.start();
 await app.listen({ host: HOST, port: PORT });
 
 console.log(`Só Achado Bom - Guto e Ka: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
@@ -24,6 +25,12 @@ console.log(
   scheduler.getSchedule().running
     ? 'Automação LIGADA, como você deixou: os envios seguem o horário e o intervalo programados.'
     : 'Automação PAUSADA: nada é enviado até você retomar no painel.',
+);
+
+console.log(
+  discovery.getSettings().enabled
+    ? 'Busca automática de ofertas LIGADA: a fila recebe produtos novos no intervalo configurado.'
+    : 'Busca automática de ofertas desligada (ligue na aba Divulgações).',
 );
 
 // Conecta ao WhatsApp em segundo plano (reaproveita a sessão salva; mostra QR Code se precisar).

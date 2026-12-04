@@ -13,6 +13,7 @@ const S = {
   settings: null,
   fileLinks: [],
   job: null,
+  disc: null,
   method: 'qr',
   editingId: null,
 };
@@ -220,6 +221,11 @@ $('#btnSaveSchedule').addEventListener('click', async () => {
   if (r) {
     S.schedule = r;
     fillScheduleForm();
+    // A busca automática procura só nas categorias marcadas aqui.
+    api('/api/discovery').then((d) => {
+      S.disc = d;
+      renderDisc();
+    }).catch(() => {});
   }
 });
 
@@ -285,6 +291,127 @@ function renderJob() {
   if (j.finished) $('#btnGenerate').disabled = false;
 }
 
+// ---------- busca automática de ofertas ----------
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+function ago(ms) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60_000));
+  return min < 1 ? 'agora há pouco' : min < 60 ? `há ${min} min` : `há ${Math.round(min / 60)} h`;
+}
+const DISC_NUMBERS = { dMinDiscount: 'minDiscount', dMinRating: 'minRating', dMinSales: 'minSales', dMinReviews: 'minReviews', dMinPrice: 'minPrice', dMaxPrice: 'maxPrice', dPerRun: 'perRun', dInterval: 'intervalMin', dMaxPending: 'maxPending', dRepeat: 'repeatDays', dMaxQueries: 'maxQueries' };
+
+// Preenche os campos com o que está salvo. Só no começo e depois de salvar: um evento do servidor
+// (fim de uma busca) não pode apagar o que você está digitando.
+function fillDiscForm() {
+  const d = S.disc;
+  if (!d) return;
+  for (const [id, key] of Object.entries(DISC_NUMBERS)) $(`#${id}`).value = d.settings[key] ?? '';
+  $('#dExclude').value = d.settings.excludeWords ?? '';
+  $('#dWinStart').value = d.settings.windowStart;
+  $('#dWinEnd').value = d.settings.windowEnd;
+  renderDiscStores();
+}
+function renderDiscStores() {
+  const d = S.disc;
+  if (!d) return;
+  const chosen = new Set($$('#discStores input:checked').map((b) => b.value));
+  const keep = $$('#discStores input').length > 0;
+  $('#discStores').innerHTML = d.stores
+    .map((s) => {
+      const on = keep ? chosen.has(s.id) : d.settings.stores.includes(s.id);
+      return `<div class="disc-store ${on && s.available ? 'on' : ''} ${s.available ? '' : 'off'}">
+        <label><input type="checkbox" value="${esc(s.id)}" ${on && s.available ? 'checked' : ''} ${s.available ? '' : 'disabled'}> ${esc(s.label)}${s.available ? '' : ' <span class="tag nok">ainda não dá</span>'}${s.pausedUntil ? ` <span class="tag nok">em pausa até ${hhmm(s.pausedUntil)}</span>` : ''}</label>
+        ${s.available ? '' : `<div class="muted small why">${esc(s.reason)}</div>`}
+        ${s.pausedUntil ? '<div class="muted small why">A loja pediu verificação de robô ou recusou a leitura. O app não tenta contornar: espera e tenta de novo depois.</div>' : ''}
+      </div>`;
+    })
+    .join('');
+}
+$('#discStores').addEventListener('change', (e) => e.target.closest('.disc-store')?.classList.toggle('on', e.target.checked));
+
+function renderDisc() {
+  const d = S.disc;
+  if (!d) return;
+  const names = d.selection.includes('all') ? 'todas' : d.selection.map((id) => S.categories.find((c) => c.id === id)?.name || id).join(', ');
+  $('#discCats').textContent = names;
+  const btn = $('#btnDiscToggle');
+  btn.textContent = d.settings.enabled ? '⏸ Desligar busca automática' : '▶ Ligar busca automática';
+  btn.className = `btn big ${d.settings.enabled ? 'pause' : 'run'}`;
+  $('#btnDiscRun').disabled = d.busy;
+  $('#btnDiscRun').textContent = d.busy ? 'Buscando…' : 'Buscar agora';
+
+  const r = d.report;
+  const last = d.lastRunAt ? ` Última busca ${ago(d.lastRunAt)}${r ? `: ${r.added} item(ns) novo(s) na fila` : ''}.` : '';
+  const st = d.settings;
+  const sameDay = d.nextAt && new Date(d.nextAt).toDateString() === new Date().toDateString();
+  const next = st.enabled && d.nextAt && !d.busy ? ` Próxima busca ${sameDay ? 'às' : 'amanhã às'} ${hhmm(d.nextAt)}.` : '';
+  const when = st.enabled ? ` Todos os dias, das ${st.windowStart} às ${st.windowEnd}, a cada ${st.intervalMin} min${d.windowOpen ? '' : ' (fora do horário agora)'}.` : '';
+  $('#discState').textContent = `${d.busy ? 'Buscando agora…' : st.enabled ? 'Ligada.' : 'Desligada.'}${when}${last}${next}`;
+  $('#discHint').textContent = `Cada busca consulta até ${st.maxQueries} termos por loja (de ${d.queryCount} no total nas categorias marcadas, em rodízio) e acrescenta até ${st.perRun} itens, um pouco de cada loja. Horário de Brasília.`;
+
+  const box = $('#discReport');
+  box.hidden = !r;
+  if (!r) return;
+  const labels = d.rejectionLabels || {};
+  const rej = Object.entries(r.rejected).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${esc(labels[k] || k)}`).join(' · ');
+  const catName = (id) => S.categories.find((c) => c.id === id)?.name || 'Sem categoria';
+  const items = r.items.map((i) => `<li class="ok">✔ ${esc(i.name)} <span class="muted">(${esc(STORE_NAMES[i.store] || i.store)} · ${esc(catName(i.category))}${i.discount ? ` · -${i.discount}%` : ''})</span></li>`).join('');
+  const queries = r.queries.map((q) => `<li>${esc(STORE_NAMES[q.store] || q.store)} · “${esc(q.term)}” · página ${q.page} → ${q.fetched} produto(s)${q.error ? ` <span class="bad">${esc(q.error)}</span>` : ''}</li>`).join('');
+  const errors = r.errors.length ? `<div class="bad small">${r.errors.map(esc).join('<br>')}</div>` : '';
+  box.innerHTML = `<strong>Última busca${r.trigger === 'manual' ? ' (manual)' : ''}, ${hhmm(r.at)}</strong>
+    ${r.skipped ? `<div class="warn">${esc(r.skipped)}</div>` : `<div class="muted small">${r.fetched} produtos lidos · ${r.accepted} passaram nos critérios · ${r.added} entraram na fila · ${(r.durationMs / 1000).toFixed(0)} s</div>
+    ${rej ? `<div class="muted small">Descartados: ${rej}.</div>` : ''}`}
+    ${errors}${items ? `<ul>${items}</ul>` : ''}
+    ${queries ? `<details><summary>Consultas feitas (${r.queries.length})</summary><ul>${queries}</ul></details>` : ''}`;
+}
+
+function discForm() {
+  const body = { stores: $$('#discStores input:checked').map((b) => b.value), excludeWords: $('#dExclude').value, windowStart: $('#dWinStart').value, windowEnd: $('#dWinEnd').value };
+  for (const [id, key] of Object.entries(DISC_NUMBERS)) body[key] = $(`#${id}`).value;
+  return body;
+}
+$('#btnDiscSave').addEventListener('click', async () => {
+  const r = await run(() => api('/api/discovery', { method: 'PUT', body: discForm() }), 'Critérios salvos.');
+  if (r) {
+    S.disc = r;
+    fillDiscForm();
+    renderDisc();
+  }
+});
+$('#btnDiscToggle').addEventListener('click', async () => {
+  const on = S.disc?.settings.enabled;
+  if (!on) {
+    const warn = S.schedule?.running ? '\n\nATENÇÃO: a automação de envios está rodando, então o que for achado será enviado aos destinos sem você revisar.' : '\n\nA automação de envios está pausada: os itens só ficam na fila até você retomá-la.';
+    const s = S.disc?.settings;
+    if (!confirm(`Ligar a busca automática? Todos os dias, das ${s?.windowStart} às ${s?.windowEnd}, a cada ${s?.intervalMin} min, o app acrescenta produtos novos à fila.${warn}`)) return;
+  }
+  // Salva os critérios da tela junto, para o que você vê ser o que roda.
+  const r = await run(() => api('/api/discovery', { method: 'PUT', body: { ...discForm(), enabled: !on } }), on ? 'Busca automática desligada.' : 'Busca automática ligada.');
+  if (r) {
+    S.disc = r;
+    fillDiscForm();
+    renderDisc();
+  }
+});
+$('#btnDiscRun').addEventListener('click', async () => {
+  const saved = await run(() => api('/api/discovery', { method: 'PUT', body: discForm() }));
+  if (!saved) return;
+  S.disc = saved;
+  fillDiscForm();
+  const r = await run(() => api('/api/discovery/run', { method: 'POST' }), 'Busca iniciada: pode levar cerca de um minuto.');
+  if (r) {
+    S.disc = r;
+    renderDisc();
+  }
+});
+$('#btnDiscClear').addEventListener('click', async () => {
+  if (!confirm('Remover da fila os itens pendentes que a busca automática encontrou? Os enviados e os que você adicionou ficam.')) return;
+  const r = await run(() => api('/api/queue/clear-auto', { method: 'POST' }));
+  if (r) {
+    toast(`${r.removed} item(ns) removido(s).`, 'success');
+    loadQueue();
+  }
+});
+
 // ---------- fila ----------
 const money = (n) => (n == null ? '—' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 let queueTimer = null;
@@ -307,7 +434,7 @@ function renderQueue() {
   $('#queueCounts').textContent = `Pendentes: ${c.pending ?? 0} · Enviados: ${c.sent ?? 0} · Com falha: ${c.failed ?? 0}`;
   const body = $('#queueTable tbody');
   if (!S.queue.length) {
-    body.innerHTML = '<tr><td colspan="7" class="muted">A fila está vazia. Gere divulgações acima.</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="muted">A fila está vazia. Gere divulgações ou ligue a busca automática.</td></tr>';
     return;
   }
   body.innerHTML = S.queue
@@ -320,7 +447,7 @@ function renderQueue() {
         <td><span class="st ${i.status}">${STATUS_NAMES[i.status] || i.status}</span></td>
         <td>${esc(STORE_NAMES[i.store] || i.store || '—')}</td>
         <td><select data-cat>${catOptions(i.category)}</select></td>
-        <td class="name"><div title="${esc(i.name)}">${esc(i.name || '(sem nome)')}</div>${err}</td>
+        <td class="name"><div title="${esc(i.name)}">${i.origin === 'auto' ? '<span class="badge auto" title="Achado pela busca automática">🤖 auto</span>' : ''}${esc(i.name || '(sem nome)')}</div>${err}</td>
         <td>${price}</td>
         <td><div class="acts">
           <button class="btn ghost small" data-act="edit">Editar</button>
@@ -453,6 +580,7 @@ $('#btnTestConvert').addEventListener('click', async () => {
 // Uma consulta leve a cada 10 s, só com a aba visível (o plano grátis da Cloudflare tem limite diário).
 let pollTimer = null;
 let lastJobSig = null;
+let lastDiscSig = null;
 async function pollOnce() {
   if (document.visibilityState === 'hidden') return;
   try {
@@ -468,6 +596,12 @@ async function pollOnce() {
       lastJobSig = state.jobSig;
       S.job = (await api('/api/job')).job;
       renderJob();
+    }
+    if (state.discSig !== lastDiscSig) {
+      lastDiscSig = state.discSig;
+      S.disc = await api('/api/discovery');
+      renderDisc();
+      renderDiscStores();
     }
   } catch {
     // sem rede ou computador desligado: tenta de novo no próximo ciclo
@@ -506,16 +640,21 @@ function connectEvents() {
     S.job = JSON.parse(e.data);
     renderJob();
   });
+  es.addEventListener('discovery', (e) => {
+    S.disc = JSON.parse(e.data);
+    renderDisc();
+  });
 }
 
 async function init() {
-  const [state, cats, dests, queue, settings, job] = await Promise.all([
+  const [state, cats, dests, queue, settings, job, disc] = await Promise.all([
     api('/api/state'),
     api('/api/categories'),
     api('/api/destinations'),
     api('/api/queue'),
     api('/api/settings'),
     api('/api/job'),
+    api('/api/discovery'),
   ]);
   S.wa = state.wa;
   S.schedule = state.schedule;
@@ -525,9 +664,13 @@ async function init() {
   S.queue = queue.items;
   S.settings = settings;
   S.job = job.job;
+  S.disc = disc;
+  lastDiscSig = state.discSig;
   renderWa();
   renderDestinations();
   fillScheduleForm();
+  fillDiscForm();
+  renderDisc();
   renderBatchCategories();
   renderQueue();
   renderSettings();

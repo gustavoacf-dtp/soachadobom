@@ -1,0 +1,52 @@
+// Termos que a busca automática pesquisa nas lojas, por categoria (as mesmas do filtro da automação).
+// São poucos e específicos de propósito: cada busca consulta a loja, e a busca percorre as categorias aos poucos.
+
+export const SEARCH_TERMS: Record<string, string[]> = {
+  'conjuntos-fitness': ['conjunto fitness feminino', 'conjunto academia top short', 'conjunto legging treino'],
+  'meias-esportivas': ['meia esportiva', 'kit meias corrida', 'meia academia'],
+  'tenis-corrida': ['tênis de corrida', 'tênis running masculino', 'tênis running feminino'],
+  'tenis-academia-treino': ['tênis de treino academia', 'tênis para musculação', 'tênis crossfit'],
+  'halteres-anilhas-kettlebells': ['halteres', 'kettlebell', 'anilha emborrachada'],
+  'barras-bancos-estacoes': ['banco de supino', 'barra olímpica', 'barra fixa'],
+  'elasticos-faixas': ['elástico de resistência', 'mini band', 'faixa elástica exercício'],
+  'acessorios-musculacao': ['luva de treino academia', 'munhequeira', 'cinto de musculação'],
+  'treino-funcional-cross': ['corda de pular', 'roda abdominal', 'corda naval'],
+  'equipamentos-cardio': ['esteira elétrica', 'bicicleta ergométrica', 'mini bike'],
+  'yoga-pilates-alongamento': ['tapete de yoga', 'bola de pilates', 'colchonete academia'],
+  'acessorios-corrida': ['cinto de hidratação corrida', 'braçadeira celular corrida', 'viseira corrida'],
+  'garrafas-squeezes-coqueteleiras': ['garrafa academia', 'coqueteleira shaker', 'squeeze'],
+  'suplementos-esportivos': ['whey protein', 'creatina', 'pré treino', 'bcaa', 'hipercalórico'],
+  'relogios-monitores': ['smartwatch', 'relógio esportivo', 'smartband'],
+  'protecao-recuperacao': ['pistola de massagem', 'rolo de espuma', 'joelheira'],
+};
+
+/** Produtos que aparecem nessas buscas mas não têm a ver (ex.: "shampoo whey protein"). */
+export const DEFAULT_EXCLUDE_WORDS = [
+  'shampoo',
+  'condicionador',
+  'cabelo',
+  'capilar',
+  'creme facial',
+  'sabonete',
+  'perfume',
+  'pet',
+  'cachorro',
+  'gato',
+  'racao',
+  'brinquedo',
+  'miniatura',
+  'boneca',
+  'adesivo',
+  'pelicula',
+  'capinha',
+  'capa para celular',
+  'usado',
+  'blusa',
+  'blusinha',
+  'vestido',
+  'lingerie',
+  'calcinha',
+  'sutia',
+  'biquini',
+  'bolsa feminina',
+];

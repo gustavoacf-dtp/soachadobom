@@ -75,7 +75,7 @@ function item(id: number, category: string | null, over: Partial<QueueItem> = {}
   return {
     id, createdAt: 0, sourceUrl: `https://x/${id}`, finalUrl: null, store: 'shopee', category, status: 'pending',
     affiliateUrl: `https://s/${id}`, name: `Produto ${id}`, headline: null, highlights: null, priceFrom: null, priceTo: 10,
-    discount: null, imageUrl: `https://img/${id}.jpg`, error: null, sentAt: null, ...over,
+    discount: null, imageUrl: `https://img/${id}.jpg`, error: null, sentAt: null, origin: 'manual', ...over,
   };
 }
 

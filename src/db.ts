@@ -51,6 +51,9 @@ export function openDb(file: string): Db {
       at INTEGER NOT NULL
     );
   `);
+  // Bancos criados antes da busca automática não têm a coluna "origem" (manual ou auto).
+  const cols = db.prepare('PRAGMA table_info(queue)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'origin')) db.exec("ALTER TABLE queue ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual'");
   return db;
 }
 

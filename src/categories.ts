@@ -134,21 +134,42 @@ const COMPILED = CATEGORIES.map((c) => ({
   weak: c.weak.map(toRegex),
 }));
 
-/** Devolve o id da categoria mais provável para o texto, ou null se nada combinar. */
-export function classify(text: string): string | null {
+/** Pontos de cada categoria para o texto (termo forte vale 4, fraco vale 1), na ordem das categorias. */
+export function categoryScores(text: string): Array<{ id: string; score: number }> {
   const t = normalize(text);
-  let best: string | null = null;
-  let bestScore = 0;
-  for (const c of COMPILED) {
+  return COMPILED.map((c) => {
     let score = 0;
     for (const re of c.strong) if (re.test(t)) score += 4;
     for (const re of c.weak) if (re.test(t)) score += 1;
-    if (score > bestScore) {
+    return { id: c.id, score };
+  });
+}
+
+/** Devolve o id da categoria mais provável para o texto, ou null se nada combinar. */
+export function classify(text: string): string | null {
+  let best: string | null = null;
+  let bestScore = 0;
+  for (const c of categoryScores(text)) {
+    if (c.score > bestScore) {
       best = c.id;
-      bestScore = score;
+      bestScore = c.score;
     }
   }
   return best;
+}
+
+/**
+ * Classificação mais exigente, para produtos que o app foi buscar sozinho (ninguém conferiu o nome):
+ * só vale com pelo menos um termo forte. `hint` é a categoria que a busca procurava; se o nome também a
+ * confirma com termo forte, ela vence (títulos da Shopee vêm cheios de palavras soltas).
+ */
+export function classifyStrict(text: string, hint?: string | null): string | null {
+  const scores = categoryScores(text);
+  const hinted = hint ? scores.find((s) => s.id === hint) : undefined;
+  if (hinted && hinted.score >= 4) return hinted.id;
+  let best: { id: string; score: number } | null = null;
+  for (const s of scores) if (s.score >= 4 && (!best || s.score > best.score)) best = s;
+  return best?.id ?? null;
 }
 
 export function isValidCategory(id: string | null | undefined): boolean {

@@ -21,6 +21,8 @@ export interface QueueItem {
   imageUrl: string | null;
   error: string | null;
   sentAt: number | null;
+  /** manual: colado ou importado pelo painel; auto: achado pela busca automática de ofertas. */
+  origin: 'manual' | 'auto';
 }
 
 function mapRow(r: any): QueueItem {
@@ -42,6 +44,7 @@ function mapRow(r: any): QueueItem {
     imageUrl: r.image_url,
     error: r.error,
     sentAt: r.sent_at,
+    origin: r.origin === 'auto' ? 'auto' : 'manual',
   };
 }
 
@@ -61,14 +64,15 @@ export interface NewItem {
   priceFrom?: number | null;
   priceTo?: number | null;
   imageUrl?: string | null;
+  origin?: 'manual' | 'auto';
 }
 
 export function insertItem(db: Db, d: NewItem): QueueItem {
   const res = db
     .prepare(
       `INSERT INTO queue (created_at, source_url, final_url, store, category, status, affiliate_url, name, headline,
-         highlights, price_from, price_to, discount, image_url)
-       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         highlights, price_from, price_to, discount, image_url, origin)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       Date.now(),
@@ -84,8 +88,26 @@ export function insertItem(db: Db, d: NewItem): QueueItem {
       d.priceTo ?? null,
       computeDiscount(d.priceFrom ?? null, d.priceTo ?? null),
       d.imageUrl || null,
+      d.origin === 'auto' ? 'auto' : 'manual',
     );
   return getItem(db, Number(res.lastInsertRowid)) as QueueItem;
+}
+
+/**
+ * Esse produto já passou pela fila (em qualquer situação) desde `since`? `patterns` são trechos de
+ * endereço (LIKE) que o identificam, porque o mesmo produto pode ter endereços diferentes.
+ */
+export function wasQueuedSince(db: Db, patterns: string[], since: number): boolean {
+  for (const p of patterns) {
+    const row = db.prepare('SELECT 1 AS x FROM queue WHERE final_url LIKE ? AND created_at >= ? LIMIT 1').get(p, since);
+    if (row) return true;
+  }
+  return false;
+}
+
+/** Remove os pendentes achados pela busca automática (os enviados e os manuais ficam). */
+export function deleteAutoPending(db: Db): number {
+  return Number(db.prepare("DELETE FROM queue WHERE origin = 'auto' AND status = 'pending'").run().changes);
 }
 
 export function getItem(db: Db, id: number): QueueItem | null {

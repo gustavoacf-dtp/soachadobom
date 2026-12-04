@@ -94,6 +94,47 @@
 
   <!-- ============ DIVULGAÇÕES ============ -->
   <section id="tab-divulgacoes" class="tab" hidden>
+    <div class="card" id="discCard">
+      <div class="row between wrap">
+        <div>
+          <h2 style="margin:0">Busca automática de ofertas</h2>
+          <div id="discState" class="muted small"></div>
+        </div>
+        <button id="btnDiscToggle" class="btn big">…</button>
+      </div>
+      <p class="muted small">O app procura produtos em promoção nas lojas marcadas, confere os critérios abaixo, gera o link de afiliado e acrescenta na fila (itens marcados com 🤖), todos os dias no horário escolhido. Procura só nas categorias da aba Automação: <strong id="discCats"></strong>. Isto só enche a fila; quem envia é a automação de envios.</p>
+
+      <h3 class="sub">Lojas</h3>
+      <div id="discStores" class="disc-stores"></div>
+
+      <h3 class="sub">Critérios</h3>
+      <div class="grid3">
+        <label>Desconto mínimo (%) <input type="number" id="dMinDiscount" min="0" max="90"></label>
+        <label>Nota mínima (0 a 5) <input type="number" id="dMinRating" min="0" max="5" step="0.1"></label>
+        <label>Vendas mínimas (Shopee) ou compras no mês (Amazon) <input type="number" id="dMinSales" min="0"></label>
+        <label>Avaliações mínimas (Magalu) <input type="number" id="dMinReviews" min="0"></label>
+        <label>Preço mínimo, R$ (opcional) <input type="number" id="dMinPrice" min="0" step="0.01"></label>
+        <label>Preço máximo, R$ (opcional) <input type="number" id="dMaxPrice" min="0" step="0.01"></label>
+        <label>Itens novos por busca <input type="number" id="dPerRun" min="1" max="30"></label>
+        <label>Buscar a cada (min) <input type="number" id="dInterval" min="5" max="1440"></label>
+        <label>Buscar todos os dias a partir das <input type="time" id="dWinStart"></label>
+        <label>…até às <input type="time" id="dWinEnd"></label>
+        <label>Não buscar se a fila já tem (pendentes) <input type="number" id="dMaxPending" min="5" max="500"></label>
+        <label>Não repetir um produto por (dias) <input type="number" id="dRepeat" min="1" max="365"></label>
+        <label>Consultas por busca <input type="number" id="dMaxQueries" min="1" max="12"></label>
+      </div>
+      <label>Palavras a evitar, além das padrão (separadas por vírgula)
+        <input id="dExclude" placeholder="ex.: infantil, kit festa">
+      </label>
+      <p class="muted small" id="discHint"></p>
+      <div class="row wrap">
+        <button id="btnDiscSave" class="btn">Salvar critérios</button>
+        <button id="btnDiscRun" class="btn ghost">Buscar agora</button>
+        <button id="btnDiscClear" class="btn ghost danger">Remover pendentes automáticos</button>
+      </div>
+      <div id="discReport" class="job" hidden></div>
+    </div>
+
     <div class="card">
       <h2>Gerar divulgações</h2>
       <label>Links dos produtos (um por linha, até 10)

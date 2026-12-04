@@ -9,11 +9,14 @@ import { basicPassword, LOCAL_HOST_RE, LoginThrottle, sameSecret } from './acces
 import { APP_TZ, DATA_DIR, HOST, PANEL_PASSWORD, PUBLIC_DIR, TUNNEL_SECRET, USER_AGENT, WA_AUTH_DIR } from './config.ts';
 import { getKv, openDb, setKv, type Db } from './db.ts';
 import { linksFromFile, MAX_FILE_LINKS, MAX_TEXT_LINKS } from './importer.ts';
+import { REJECTION_LABELS } from './discovery/judge.ts';
+import { DiscoveryRunner, type RunnerDeps } from './discovery/runner.ts';
 import { runBatch, type LinkResult } from './pipeline.ts';
 import { buildCaption, DEFAULT_TEMPLATE } from './products/caption.ts';
 import { buildCardImage } from './products/image.ts';
 import {
   countsByStatus,
+  deleteAutoPending,
   deleteItem,
   getItem,
   listDestinations,
@@ -73,6 +76,8 @@ export interface AppOptions {
   fetchFn?: typeof fetch;
   logger?: boolean | { level: string };
   publicDir?: string;
+  /** Só para testes: lojas e pausas falsas na busca automática. */
+  discovery?: Pick<RunnerDeps, 'sources' | 'sleep' | 'now'>;
 }
 
 export async function createApp(opts: AppOptions = {}) {
@@ -107,6 +112,8 @@ export async function createApp(opts: AppOptions = {}) {
     caption: buildCaption(getTemplate(db), item),
   });
   const scheduler = new Scheduler({ db, gateway, buildMessage });
+  // A busca automática procura só nas categorias marcadas na aba Automação, as mesmas que a fila pode enviar.
+  const discovery = new DiscoveryRunner({ db, ctx, getSelection: () => scheduler.getSchedule().categories, ...opts.discovery });
 
   // ---------- eventos em tempo real (SSE) ----------
   const clients = new Set<ServerResponse>();
@@ -119,6 +126,10 @@ export async function createApp(opts: AppOptions = {}) {
     broadcast('scheduler', scheduler.snapshot());
     broadcast('queue', countsByStatus(db));
   });
+  discovery.on('change', () => {
+    broadcast('discovery', discoveryPayload());
+    broadcast('queue', countsByStatus(db));
+  });
   const heartbeat = setInterval(() => {
     for (const c of clients) c.write(': ping\n\n');
   }, 25_000);
@@ -129,6 +140,7 @@ export async function createApp(opts: AppOptions = {}) {
   app.addHook('onClose', async () => {
     clearInterval(heartbeat);
     scheduler.stop();
+    discovery.stop();
     for (const c of clients) c.end();
     clients.clear();
   });
@@ -174,6 +186,8 @@ export async function createApp(opts: AppOptions = {}) {
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 8 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   await app.register(fastifyStatic, { root: opts.publicDir ?? PUBLIC_DIR });
 
+  const discoveryPayload = () => ({ ...discovery.snapshot(), rejectionLabels: REJECTION_LABELS });
+
   const snapshot = () => ({
     wa: gateway.status,
     schedule: scheduler.snapshot(),
@@ -181,6 +195,8 @@ export async function createApp(opts: AppOptions = {}) {
     tz: APP_TZ,
     // Assinatura da geração em lote: o painel (sem SSE, pelo túnel) só busca /api/job quando ela muda.
     jobSig: job ? `${job.id}:${job.done}:${job.finished ? 1 : 0}` : null,
+    // Idem para a busca automática de ofertas.
+    discSig: discovery.snapshot().sig,
   });
 
   app.get('/healthz', async () => ({ ok: true }));
@@ -201,6 +217,7 @@ export async function createApp(opts: AppOptions = {}) {
     res.write(`event: wa\ndata: ${JSON.stringify(gateway.status)}\n\n`);
     res.write(`event: scheduler\ndata: ${JSON.stringify(scheduler.snapshot())}\n\n`);
     res.write(`event: queue\ndata: ${JSON.stringify(countsByStatus(db))}\n\n`);
+    res.write(`event: discovery\ndata: ${JSON.stringify(discoveryPayload())}\n\n`);
     req.raw.on('close', () => clients.delete(res));
   });
 
@@ -319,6 +336,30 @@ export async function createApp(opts: AppOptions = {}) {
     return { jobId: current.id, total: links.length };
   });
 
+  // ---------- busca automática de ofertas ----------
+  app.get('/api/discovery', async () => discoveryPayload());
+  app.put('/api/discovery', async (req) => {
+    try {
+      discovery.saveSettings(req.body);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    return discoveryPayload();
+  });
+  app.post('/api/discovery/run', async () => {
+    try {
+      discovery.runNow();
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message);
+    }
+    return discoveryPayload();
+  });
+  app.post('/api/queue/clear-auto', async () => {
+    const removed = deleteAutoPending(db);
+    broadcast('queue', countsByStatus(db));
+    return { removed };
+  });
+
   // ---------- fila ----------
   app.get('/api/queue', async (req) => ({
     items: listItems(db, ((req.query as any)?.status as string) || undefined),
@@ -393,5 +434,5 @@ export async function createApp(opts: AppOptions = {}) {
     return { finalUrl, store: r.store, affiliateUrl: r.affiliateUrl, method: r.method, warnings: r.warnings };
   });
 
-  return { app, db, gateway, scheduler, ctx, broadcast };
+  return { app, db, gateway, scheduler, discovery, ctx, broadcast };
 }

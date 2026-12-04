@@ -22,10 +22,24 @@ Outros comandos: `npm test` (testes), `npm run typecheck`, `npm start` (sem reca
 | --- | --- |
 | Conexão | QR Code ou número de telefone, cartão de status em tempo real, reconexão automática e escolha dos canais/grupos de destino |
 | Automação | Horário de início e término, intervalo entre envios, pausar/retomar e seleção das 17 categorias (filtro estrito) |
-| Divulgações | Até 10 links por vez, importação de planilha CSV/XLSX (até 50 links), fila editável com prévia da legenda |
+| Divulgações | Busca automática de ofertas, até 10 links por vez, importação de planilha CSV/XLSX (até 50 links), fila editável com prévia da legenda |
 | Configurações | Parâmetros de afiliado dos 7 programas, modelo da legenda, marca d'água e teste de conversão |
 
 A automação **começa pausada**. Nada é enviado até clicar em "Retomar automação".
+
+## Busca automática de ofertas
+
+Na aba Divulgações, "Busca automática de ofertas" procura promoções sozinha, gera o link de afiliado e acrescenta na fila (itens marcados com 🤖 auto). Vem **ligada**: todos os dias, das 07:00 às 20:00 (horário de Brasília), a cada 5 minutos. Só enche a fila; quem envia é a automação de envios (que continua pausada até você retomar).
+
+- **Como busca:** a cada rodada, 2 consultas por loja com termos das categorias marcadas na aba Automação, em rodízio (cada termo avança de página), e até 3 itens novos, um pouco de cada loja. O limite de pendentes na fila (60) segura o resto.
+- **Critérios (ajustáveis no painel):** desconto mínimo (20%), nota mínima (4,5), vendas mínimas (100; na Amazon vale "compras no mês" e no Magalu, "avaliações", com mínimo próprio de 20), faixa de preço, palavras a evitar e não repetir o mesmo produto por 30 dias. A categoria vem do nome do produto e só vale com um termo forte, para não entrar blusa de moda na fila.
+- **O que não entra:** produto sem foto, sem nota, repetido, de categoria não marcada, anúncio patrocinado ou que o gerador de link da loja recusou. O painel mostra, a cada busca, quantos foram descartados e por quê.
+- **Lojas que buscam:**
+  - **Shopee:** API oficial de afiliados (a mesma que gera os links).
+  - **Magalu:** a vitrine pública da sua loja no Parceiro Magalu (Magazine Você), que traz os produtos no JSON da página. O site principal do Magalu bloqueia leitura automática.
+  - **Amazon:** a página de resultados da Amazon Brasil (leitura comum, sem a Creators API). A Amazon às vezes responde com um desafio anti-robô; o app **não tenta resolver nem contornar**: reconhece, põe a Amazon em pausa por 30 minutos (aparece no painel) e tenta de novo depois. Espere que ela entre aos poucos.
+- **Mercado Livre não busca:** mesmo com a sessão logada (cookie ssid), o ML manda leituras automáticas para uma verificação anti-robô (captcha), e a API de busca só abre para um app autorizado (credenciais de desenvolvedor). AliExpress/Dafiti (a Awin só entrega produtos em feed, que pede uma chave própria) e Shein (link não validado) também aparecem no painel como "ainda não dá", com o motivo.
+- "Remover pendentes automáticos" limpa da fila o que a busca trouxe e ainda não foi enviado.
 
 ## Programas de afiliados
 
@@ -49,6 +63,7 @@ src/
   products/              leitura do produto, card de imagem e legenda
   whatsapp/gateway.ts    conexão com o WhatsApp (Baileys), atrás de uma interface
   scheduler.ts           janela de horário, intervalo, pausa e fila
+  discovery/             busca automática de ofertas (lojas, critérios, motor e agendador)
   categories.ts          as 17 categorias e o classificador
   importer.ts, pipeline.ts, repo.ts, db.ts, settings.ts
 public/                  painel (HTML, CSS e JS puro)
