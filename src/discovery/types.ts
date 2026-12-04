@@ -17,6 +17,8 @@ export interface Candidate {
   sales: number | null;
   /** O que `sales` conta, para a legenda ("+2 mil vendidos"). Padrão: vendidos. */
   salesKind?: string;
+  /** Observação que vai junto dos destaques da legenda (ex.: "preço no Pix"). */
+  note?: string;
 }
 
 export interface SearchOptions {

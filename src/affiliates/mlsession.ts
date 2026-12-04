@@ -147,6 +147,69 @@ async function enqueue<T>(state: State, job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * Busca de produtos da Central de Afiliados (a caixa "Procurar" de /afiliados/hub), com a mesma sessão do link:
+ *   POST /affiliate-program/api/hub/search  { search, sort, filters, offset }  => { polycard_client_model: { polycards }, next_offset }
+ * Diferente das páginas públicas de lista do Mercado Livre (que mandam leituras automáticas para um captcha),
+ * esta é a API da própria área de afiliado, aberta a quem tem a sessão. É interna e sem documentação: pode mudar.
+ * Passa pela mesma fila do link (um pedido por vez, com pausa).
+ */
+export async function mlHubSearch(ctx: ConvertContext, term: string, offset: number): Promise<any> {
+  const seed = parseSessionCookie(ctx.settings.ml.token);
+  if (!seed.size) throw new MlSessionError('expired', 'token da sessão não configurado');
+  const state = getState(ctx);
+
+  return enqueue(state, async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!state.session || attempt > 0 || Date.now() - state.session.at > SESSION_TTL_MS) {
+        state.session = await startSession(ctx, seed);
+      }
+      const session = state.session;
+      const wait = state.lastPostAt + (ctx.mlGapMs ?? DEFAULT_GAP_MS) - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+
+      let res: Response;
+      try {
+        res = await ctx.fetchFn(`${BASE}/affiliate-program/api/hub/search?is_affiliate=true&device=desktop`, {
+          method: 'POST',
+          redirect: 'manual',
+          headers: {
+            cookie: cookieHeader(session.jar),
+            accept: 'application/json, text/plain, */*',
+            'content-type': 'application/json',
+            'x-csrf-token': session.csrf,
+            'x-custom-origin': BASE,
+            'user-agent': UA,
+            referer: `${BASE}/afiliados/hub`,
+            origin: BASE,
+          },
+          body: JSON.stringify({ search: term, sort: 'relevance', filters: [], offset }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+      } catch (e) {
+        throw new MlSessionError('unavailable', `sem resposta do Mercado Livre (${(e as Error).message})`);
+      }
+      state.lastPostAt = Date.now();
+      absorbCookies(session.jar, res);
+
+      if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) {
+        state.session = null;
+        if (attempt === 0) continue;
+        throw new MlSessionError('expired', 'a sessão do Mercado Livre expirou ou a conta pediu verificação: atualize o token nas configurações');
+      }
+      const body: any = await res.json().catch(() => null);
+      if (!res.ok) throw new MlSessionError(res.status >= 500 ? 'unavailable' : 'rejected', `o Mercado Livre recusou a busca: ${body?.error?.message ?? body?.message ?? `HTTP ${res.status}`}`);
+      // Busca sem resultado vem como { polycard_client_model: {} }, sem a lista: é resposta válida, só vazia.
+      const model = body?.polycard_client_model;
+      if (!model || typeof model !== 'object' || (model.polycards !== undefined && !Array.isArray(model.polycards))) {
+        throw new MlSessionError('unavailable', 'resposta inesperada do Mercado Livre (lista de produtos)');
+      }
+      return body;
+    }
+    throw new MlSessionError('expired', 'não consegui renovar a sessão do Mercado Livre');
+  });
+}
+
 /** Cria (ou recupera: o pedido é idempotente por produto e etiqueta) o link meli.la do produto. */
 export async function createMeliLaLink(rawUrl: string, ctx: ConvertContext): Promise<MlLink> {
   const { token, tag } = ctx.settings.ml;

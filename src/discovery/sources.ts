@@ -1,20 +1,18 @@
 import { amazonSource } from './amazon.ts';
 import { magaluSource } from './magalu.ts';
+import { mercadoLivreSource } from './mercadolivre.ts';
 import { shopeeSource } from './shopee.ts';
 import type { Source } from './types.ts';
 
 /**
- * Lojas da busca automática. Shopee (API oficial de afiliados), Magalu (vitrine pública da sua loja no
- * Parceiro Magalu) e Amazon (página de resultados) buscam. As demais ficam listadas com o motivo (verificado
- * em 04/12/2026) para o painel mostrar por que ainda não dá, em vez de esconder.
+ * Lojas da busca automática. Shopee (API oficial de afiliados), Mercado Livre (busca da Central de Afiliados,
+ * com a sessão do link meli.la), Magalu (vitrine pública da sua loja no Parceiro Magalu) e Amazon (página de
+ * resultados) buscam. As demais ficam listadas com o motivo (verificado em 04/12/2026) para o painel mostrar
+ * por que ainda não dá, em vez de esconder.
  */
 export const SOURCES: Source[] = [
   shopeeSource,
-  {
-    id: 'mercadolivre',
-    label: 'Mercado Livre',
-    unavailable: 'O Mercado Livre manda leituras automáticas das páginas para uma verificação anti-robô (captcha), mesmo com a sua sessão logada (conferido com o cookie ssid em 04/12/2026), e a API de busca só abre para um app autorizado (credenciais de desenvolvedor). Não dá para contornar isso.',
-  },
+  mercadoLivreSource,
   amazonSource,
   magaluSource,
   {

@@ -77,13 +77,14 @@ export function interleave<T>(lists: T[][]): T[] {
 }
 
 /** "+27 mil vendidos · nota 4,9": o que a loja informa e vale como argumento na legenda. */
-export function highlightsFor(c: Pick<Candidate, 'sales' | 'rating' | 'salesKind'>): string | null {
+export function highlightsFor(c: Pick<Candidate, 'sales' | 'rating' | 'salesKind' | 'note'>): string | null {
   const parts: string[] = [];
   const sales = c.sales ?? 0;
   const kind = c.salesKind ?? 'vendidos';
   if (sales >= 1000) parts.push(`+${Math.floor(sales / 1000)} mil ${kind}`);
   else if (sales >= 100) parts.push(`+${Math.floor(sales / 100) * 100} ${kind}`);
   if (c.rating != null && c.rating > 0) parts.push(`nota ${c.rating.toFixed(1).replace('.', ',')}`);
+  if (c.note) parts.push(c.note);
   return parts.length ? parts.join(' · ') : null;
 }
 
@@ -228,6 +229,11 @@ export async function runDiscovery(deps: RunDeps): Promise<{ report: DiscoveryRe
     if ((linkFailures.get(c.store) ?? 0) >= MAX_LINK_FAILURES) continue;
     try {
       const conv = await withRetry(() => convertLink(c.productUrl, ctx), sleep);
+      // Ninguém vê os avisos de um item que entra sozinho: no Mercado Livre só vale o link curto criado pela sessão
+      // (o link longo, que é a reserva, ainda não foi validado com venda real).
+      if (conv.store === 'mercadolivre' && conv.method !== 'session') {
+        throw new Error(`Mercado Livre: o link curto (meli.la) não foi criado (${conv.warnings[0] ?? 'sem detalhe'}); o item não entrou na fila.`);
+      }
       const item = insertItem(db, {
         sourceUrl: c.productUrl,
         finalUrl: c.productUrl,

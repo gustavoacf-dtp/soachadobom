@@ -12,6 +12,8 @@ import { amazonSource, bigImage, parseAmazonPage, parseMonthlyPurchases } from '
 import { diversify, highlightsFor, interleave, queryList, runDiscovery, EMPTY_CURSOR, type Cursor } from '../src/discovery/engine.ts';
 import { fetchHtml, StoreBlockedError } from '../src/discovery/http.ts';
 import { magaluSource, parseMagaluPage } from '../src/discovery/magalu.ts';
+import { ML_PAGE, mercadoLivreSource, parseMlPolycards, parseMlSales } from '../src/discovery/mercadolivre.ts';
+import { mlHubSearch, MlSessionError } from '../src/affiliates/mlsession.ts';
 import { buildExclude, judge, parseWords, score } from '../src/discovery/judge.ts';
 import { DEFAULT_DISCOVERY, DiscoveryRunner, validateDiscovery } from '../src/discovery/runner.ts';
 import { parseShopeeNode, shopeeSource, withRetry } from '../src/discovery/shopee.ts';
@@ -19,7 +21,7 @@ import { SOURCES } from '../src/discovery/sources.ts';
 import { SEARCH_TERMS } from '../src/discovery/terms.ts';
 import type { Candidate, DiscoverySettings, Source } from '../src/discovery/types.ts';
 import { deleteAutoPending, getItem, insertItem, listItems, setStatus, wasQueuedSince } from '../src/repo.ts';
-import { bodyOf, FAKE, fakeFetch, makeCtx } from './helpers.ts';
+import { bodyOf, FAKE, fakeFetch, headerOf, makeCtx } from './helpers.ts';
 
 const noSleep = async () => {};
 
@@ -356,7 +358,8 @@ test('validateDiscovery: converte, limita e recusa lojas que ainda não dá para
   assert.deepEqual(validateDiscovery({ stores: ['shopee', 'shopee'] }, cur).stores, ['shopee']);
   assert.deepEqual(validateDiscovery({ stores: [] }, cur).stores, []);
 
-  assert.throws(() => validateDiscovery({ stores: ['mercadolivre'] }, cur), /Mercado Livre ainda não pode ser buscada/);
+  assert.throws(() => validateDiscovery({ stores: ['aliexpress'] }, cur), /AliExpress \(Awin\) ainda não pode ser buscada/);
+  assert.deepEqual(validateDiscovery({ stores: ['mercadolivre'] }, cur).stores, ['mercadolivre']);
   assert.throws(() => validateDiscovery({ stores: ['lojinha'] }, cur), /Loja desconhecida/);
   assert.equal(validateDiscovery({ intervalMin: 5 }, cur).intervalMin, 5, '5 minutos é o menor intervalo');
   assert.throws(() => validateDiscovery({ intervalMin: 4 }, cur), /Intervalo/);
@@ -377,13 +380,13 @@ test('validateDiscovery: converte, limita e recusa lojas que ainda não dá para
   assert.throws(() => validateDiscovery({ excludeWords: 'x'.repeat(501) }, cur), /500 caracteres/);
   const { enabled, stores, intervalMin, windowStart, windowEnd } = DEFAULT_DISCOVERY;
   assert.deepEqual({ enabled, intervalMin, windowStart, windowEnd }, { enabled: true, intervalMin: 5, windowStart: '07:00', windowEnd: '20:00' }, 'padrão: ligada, a cada 5 min, das 07:00 às 20:00');
-  assert.deepEqual([...stores].sort(), ['amazon', 'magalu', 'shopee'], 'padrão: todas as lojas que dá para buscar');
+  assert.deepEqual([...stores].sort(), ['amazon', 'magalu', 'mercadolivre', 'shopee'], 'padrão: todas as lojas que dá para buscar');
 });
 
-test('lojas: Shopee, Amazon e Magalu buscam; as outras trazem o motivo', () => {
-  assert.deepEqual(SOURCES.filter((s) => !s.unavailable).map((s) => s.id).sort(), ['amazon', 'magalu', 'shopee']);
+test('lojas: Shopee, Mercado Livre, Amazon e Magalu buscam; as outras trazem o motivo', () => {
+  assert.deepEqual(SOURCES.filter((s) => !s.unavailable).map((s) => s.id).sort(), ['amazon', 'magalu', 'mercadolivre', 'shopee']);
   for (const s of SOURCES.filter((x) => x.unavailable)) assert.ok(s.unavailable!.length > 20, `${s.id} explica o motivo`);
-  assert.match(SOURCES.find((s) => s.id === 'mercadolivre')!.unavailable!, /verificação anti-robô/);
+  assert.match(SOURCES.find((s) => s.id === 'aliexpress')!.unavailable!, /feed/);
   for (const s of SOURCES.filter((x) => !x.unavailable)) assert.equal(typeof s.search, 'function', `${s.id} tem busca`);
 });
 
@@ -569,10 +572,10 @@ test('rotas: GET e PUT /api/discovery', async () => {
   assert.equal(typeof g.windowOpen, 'boolean');
   assert.equal(g.busy, false);
   assert.deepEqual(g.selection, ['all']);
-  for (const id of ['shopee', 'amazon', 'magalu']) assert.equal(g.stores.find((s: any) => s.id === id).available, true, id);
-  const ml = g.stores.find((s: any) => s.id === 'mercadolivre');
-  assert.equal(ml.available, false);
-  assert.match(ml.reason, /captcha/);
+  for (const id of ['shopee', 'mercadolivre', 'amazon', 'magalu']) assert.equal(g.stores.find((s: any) => s.id === id).available, true, id);
+  const shein = g.stores.find((s: any) => s.id === 'shein');
+  assert.equal(shein.available, false);
+  assert.match(shein.reason, /não foi validado/);
   assert.ok(g.rejectionLabels['desconto-baixo']);
   assert.ok(g.queryCount > 30);
 
@@ -584,9 +587,9 @@ test('rotas: GET e PUT /api/discovery', async () => {
   const bad = await app.inject({ method: 'PUT', url: '/api/discovery', payload: { perRun: 0 } });
   assert.equal(bad.statusCode, 400);
   assert.match(bad.json().error, /Itens por busca/);
-  const blocked = await app.inject({ method: 'PUT', url: '/api/discovery', payload: { stores: ['mercadolivre'] } });
+  const blocked = await app.inject({ method: 'PUT', url: '/api/discovery', payload: { stores: ['shein'] } });
   assert.equal(blocked.statusCode, 400);
-  assert.match(blocked.json().error, /Mercado Livre ainda não pode ser buscada/);
+  assert.match(blocked.json().error, /Shein ainda não pode ser buscada/);
   const badWindow = await app.inject({ method: 'PUT', url: '/api/discovery', payload: { windowStart: '07:00', windowEnd: '07:00' } });
   assert.equal(badWindow.statusCode, 400);
   const win = await app.inject({ method: 'PUT', url: '/api/discovery', payload: { windowStart: '08:00', windowEnd: '19:30' } });
@@ -985,4 +988,169 @@ test('agendador: o painel recebe até quando cada loja está em pausa', async ()
   assert.equal(runner.snapshot().stores.find((s) => s.id === 'shopee')?.pausedUntil, null);
   clock.t = at('10:31');
   assert.equal(runner.snapshot().stores.find((s) => s.id === 'amazon')?.pausedUntil, null, 'a pausa acaba sozinha');
+});
+
+// ---------- Mercado Livre (busca da Central de Afiliados) ----------
+
+const ML_TAGS = 'https://www.mercadolivre.com.br/affiliate-program/api/v2/stripe/user/tags';
+const ML_LINKS = 'https://www.mercadolivre.com.br/affiliate-program/api/v2/stripe/user/links';
+const ML_SEARCH = 'https://www.mercadolivre.com.br/affiliate-program/api/hub/search?is_affiliate=true&device=desktop';
+const ML_SETTINGS = { ...FAKE, ml: { ...FAKE.ml, token: Buffer.from('ssid=sessao-de-teste').toString('base64'), sessionLinks: 'sim' } };
+const mlJson = (status: number, body: unknown, cookies: string[] = []) => {
+  const headers = new Headers({ 'content-type': 'application/json' });
+  for (const c of cookies) headers.append('set-cookie', c);
+  return new Response(JSON.stringify(body), { status, headers });
+};
+const mlTagsOk = () => mlJson(200, { tags: [{ tag: FAKE.ml.tag, in_use: true }] }, ['_csrf=csrf%2D123; Path=/; HttpOnly']);
+
+function mlCard(o: { meta?: any; pic?: string | null; title?: string | null; alt?: string; price?: any } = {}) {
+  const price = o.price === undefined ? { previous_price: { value: 399.99 }, current_price: { value: 315.78 }, discount_label: { text: '21% OFF' } } : o.price;
+  return {
+    metadata: { id: 'MLB4763500131', user_product_id: 'MLBU4088211254', url: 'www.mercadolivre.com.br/tenis-nike-revolution-8-masculino/up/MLBU4088211254', url_params: '?pdp_filters=deal%3AX', url_fragments: '#polycard_client=affiliates', type: 'user_product', ...o.meta },
+    pictures: { pictures: o.pic === null ? [] : [{ id: o.pic ?? '676315-MLB113091913165_062026' }] },
+    components: [
+      ...(o.title === null ? [] : [{ id: 'title', type: 'title', title: { text: o.title ?? ' Tênis  Nike Revolution 8 Masculino ' } }]),
+      { id: 'review_compacted', review_compacted: { alt_text: o.alt ?? 'Classificação 4.8 de 5 estrelas. Mais de 10mil produtos vendidos.' } },
+      ...(price ? [{ id: 'price', type: 'price', price }] : []),
+    ],
+  };
+}
+const mlBody = (cards: any[]) => ({ polycard_client_model: { polycards: cards }, next_offset: 18 });
+
+test('parseMlPolycards: título, foto, endereço limpo, ids para não repetir, preço, nota e vendas', () => {
+  const r = parseMlPolycards(mlBody([mlCard()]));
+  assert.equal(r.candidates.length, 1);
+  assert.equal(r.hasNext, false, 'menos de uma página cheia: acabou');
+  const c = r.candidates[0];
+  assert.equal(c.store, 'mercadolivre');
+  assert.equal(c.productUrl, 'https://www.mercadolivre.com.br/tenis-nike-revolution-8-masculino/up/MLBU4088211254');
+  assert.deepEqual(c.dedupe, ['%MLB4763500131%', '%MLB-4763500131%', '%MLBU4088211254%', '%MLBU-4088211254%']);
+  assert.equal(c.name, 'Tênis Nike Revolution 8 Masculino');
+  assert.equal(c.imageUrl, 'https://http2.mlstatic.com/D_NQ_NP_676315-MLB113091913165_062026-F.jpg');
+  assert.equal(c.priceTo, 315.78);
+  assert.equal(c.priceFrom, 399.99);
+  assert.equal(c.discount, Math.round((1 - 315.78 / 399.99) * 100));
+  assert.equal(c.rating, 4.8);
+  assert.equal(c.sales, 10000);
+  assert.equal(c.salesKind, undefined, 'são vendas mesmo');
+  assert.equal(parseMlPolycards(mlBody(Array.from({ length: ML_PAGE }, () => mlCard()))).hasNext, true, 'página cheia: pode ter mais');
+});
+
+test('parseMlPolycards: "no Pix" usa o preço normal; sem ele, avisa que o preço é no Pix', () => {
+  const pix = {
+    previous_price: { value: 329.99 }, current_price: { value: 197.5 }, discount_label: { text: '40% OFF no Pix' },
+    installments: { values: [{ key: 'o', type: 'label' }, { key: 'price_total', type: 'price', price: { value: 207.89 } }, { key: 'price', type: 'price', price: { value: 25.99 } }] },
+  };
+  const a = parseMlPolycards(mlBody([mlCard({ price: pix })])).candidates[0];
+  assert.equal(a.priceTo, 207.89, 'o preço de quem não paga no Pix');
+  assert.equal(a.discount, Math.round((1 - 207.89 / 329.99) * 100));
+  assert.equal(a.note, undefined);
+  const b = parseMlPolycards(mlBody([mlCard({ price: { previous_price: { value: 329.99 }, current_price: { value: 197.5 }, discount_label: { text: '40% OFF no Pix' } } })])).candidates[0];
+  assert.equal(b.priceTo, 197.5);
+  assert.equal(b.note, 'preço no Pix');
+  assert.equal(highlightsFor({ sales: 1000, rating: 4.9, note: b.note }), '+1 mil vendidos · nota 4,9 · preço no Pix');
+});
+
+test('parseMlPolycards: item no formato antigo, sem nota, e produto incompleto é ignorado', () => {
+  const item = parseMlPolycards(mlBody([mlCard({ meta: { id: 'MLB4111260625', user_product_id: undefined, url: 'produto.mercadolivre.com.br/MLB-4111260625-tenis-x-_JM', type: 'item' }, alt: 'Mais de 1000 produtos vendidos.', price: { current_price: { value: 64.9 } } })])).candidates[0];
+  assert.equal(item.productUrl, 'https://produto.mercadolivre.com.br/MLB-4111260625-tenis-x-_JM');
+  assert.deepEqual(item.dedupe, ['%MLB4111260625%', '%MLB-4111260625%']);
+  assert.equal(item.rating, null);
+  assert.equal(item.sales, 1000);
+  assert.equal(item.priceFrom, null, 'sem preço anterior não há desconto');
+  assert.equal(item.discount, null);
+
+  const lixo = mlBody([mlCard({ title: null }), mlCard({ price: null }), mlCard({ meta: { url: '' } }), mlCard({ price: { current_price: { value: 0 } } }), mlCard({ pic: null })]);
+  const r = parseMlPolycards(lixo);
+  assert.equal(r.candidates.length, 1, 'só o sem foto sobrevive aqui (o critério de foto é do juiz)');
+  assert.equal(r.candidates[0].imageUrl, '');
+  assert.equal(parseMlPolycards({ polycard_client_model: {} }).candidates.length, 0, 'busca sem resultado vem sem lista');
+  assert.deepEqual(parseMlPolycards({}), { candidates: [], hasNext: false });
+  assert.equal(parseMlSales('Mais de 50mil produtos vendidos.'), 50000);
+  assert.equal(parseMlSales('Mais de 100mil produtos vendidos.'), 100000);
+  assert.equal(parseMlSales('Mais de 500 produtos vendidos.'), 500);
+  assert.equal(parseMlSales('Classificação 4.5 de 5 estrelas.'), null);
+});
+
+test('mlHubSearch: usa a sessão do link (cookie + CSRF) e pede o que a caixa "Procurar" da Central pede', async () => {
+  const { ctx, calls } = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : url === ML_SEARCH ? mlJson(200, mlBody([mlCard()])) : {}), ML_SETTINGS);
+  ctx.mlGapMs = 0;
+  const body = await mlHubSearch(ctx, 'tênis de corrida', 36);
+  assert.equal(body.polycard_client_model.polycards.length, 1);
+  assert.equal(calls.length, 2);
+  const post = calls[1];
+  assert.equal(post.url, ML_SEARCH);
+  assert.equal(post.init?.method, 'POST');
+  assert.deepEqual(bodyOf(post), { search: 'tênis de corrida', sort: 'relevance', filters: [], offset: 36 });
+  assert.equal(headerOf(post, 'x-csrf-token'), 'csrf-123');
+  assert.equal(headerOf(post, 'x-custom-origin'), 'https://www.mercadolivre.com.br');
+  assert.match(headerOf(post, 'cookie'), /ssid=sessao-de-teste/);
+  assert.equal(headerOf(post, 'content-type'), 'application/json');
+
+  await mlHubSearch(ctx, 'whey', 0);
+  assert.equal(calls.filter((c) => c.url === ML_TAGS).length, 1, 'a sessão é reaproveitada');
+});
+
+test('mlHubSearch: sessão vencida refaz a sessão uma vez; continuando, vira "expirou"; resposta estranha é indisponível', async () => {
+  let searches = 0;
+  const flaky = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : ++searches === 1 ? mlJson(403, {}) : mlJson(200, { polycard_client_model: {} })), ML_SETTINGS);
+  flaky.ctx.mlGapMs = 0;
+  assert.deepEqual((await mlHubSearch(flaky.ctx, 'x', 0)).polycard_client_model, {}, 'busca sem resultado é resposta válida');
+  assert.equal(flaky.calls.filter((c) => c.url === ML_TAGS).length, 2, 'refez a sessão');
+
+  const dead = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : mlJson(403, {})), ML_SETTINGS);
+  dead.ctx.mlGapMs = 0;
+  await assert.rejects(() => mlHubSearch(dead.ctx, 'x', 0), (e: any) => e instanceof MlSessionError && e.kind === 'expired');
+
+  const odd = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : mlJson(200, { qualquer: 'coisa' })), ML_SETTINGS);
+  odd.ctx.mlGapMs = 0;
+  await assert.rejects(() => mlHubSearch(odd.ctx, 'x', 0), (e: any) => e instanceof MlSessionError && e.kind === 'unavailable');
+
+  await assert.rejects(() => mlHubSearch(makeCtx(() => ({}), { ...FAKE, ml: { ...FAKE.ml, token: '' } }).ctx, 'x', 0), /token da sessão não configurado/);
+});
+
+test('mercadoLivreSource: página vira deslocamento; sessão vencida ou ausente pausa a loja, erro comum não', async () => {
+  const ok = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : mlJson(200, mlBody([mlCard()]))), ML_SETTINGS);
+  ok.ctx.mlGapMs = 0;
+  const r = await mercadoLivreSource.search!(ok.ctx, { term: 'halteres', page: 3, limit: 20 });
+  assert.equal(r.candidates.length, 1);
+  assert.equal(bodyOf(ok.calls[1]).offset, 2 * ML_PAGE);
+
+  const expired = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : mlJson(401, {})), ML_SETTINGS);
+  expired.ctx.mlGapMs = 0;
+  await assert.rejects(() => mercadoLivreSource.search!(expired.ctx, { term: 'x', page: 1, limit: 20 }), (e) => e instanceof StoreBlockedError && /sessão do Mercado Livre expirou/.test((e as Error).message));
+
+  for (const ml of [{ ...FAKE.ml, token: '' }, { ...ML_SETTINGS.ml, sessionLinks: 'nao' }]) {
+    const off = makeCtx(() => ({}), { ...FAKE, ml });
+    await assert.rejects(() => mercadoLivreSource.search!(off.ctx, { term: 'x', page: 1, limit: 20 }), (e) => e instanceof StoreBlockedError && /token da sessão/.test((e as Error).message));
+    assert.equal(off.calls.length, 0, 'sem sessão nem tenta');
+  }
+
+  const boom = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : mlJson(500, { message: 'caiu' })), ML_SETTINGS);
+  boom.ctx.mlGapMs = 0;
+  await assert.rejects(() => mercadoLivreSource.search!(boom.ctx, { term: 'x', page: 1, limit: 20 }), (e) => !(e instanceof StoreBlockedError) && /Mercado Livre: o Mercado Livre recusou a busca/.test((e as Error).message));
+  assert.equal(mercadoLivreSource.gapMs, 1500);
+});
+
+const mlCandidate = (n: number, name: string): Candidate =>
+  cand({ store: 'mercadolivre', productUrl: `https://www.mercadolivre.com.br/produto-${n}/up/MLBU${n}`, dedupe: [`%MLBU${n}%`], name });
+
+test('Mercado Livre na fila: só entra com o link curto da sessão (o link longo, não validado, fica de fora)', async () => {
+  const run = async (linksResponse: () => Response) => {
+    const db = openDb(':memory:');
+    const { ctx } = makeCtx((url) => (url === ML_TAGS ? mlTagsOk() : url === ML_LINKS ? linksResponse() : {}), ML_SETTINGS);
+    ctx.mlGapMs = 0;
+    const out = await runDiscovery({ db, ctx, settings: settings({ perRun: 2, maxQueries: 1, stores: ['mercadolivre'] }), selection: ['all'], cursor: EMPTY_CURSOR, trigger: 'auto', sources: [sourceOf('mercadolivre', [mlCandidate(1, 'Whey Protein 900g Baunilha'), mlCandidate(2, 'Kit Elástico de Resistência Mini Band')])], sleep: noSleep });
+    return { ...out, db };
+  };
+  const good = await run(() => mlJson(200, { id: 'a1', short_url: 'https://meli.la/abc123', long_url: null, title: 'x' }));
+  assert.equal(good.report.added, 2);
+  assert.deepEqual(listItems(good.db).map((i) => i.affiliateUrl), ['https://meli.la/abc123', 'https://meli.la/abc123']);
+  assert.equal(listItems(good.db)[0].store, 'mercadolivre');
+
+  const down = await run(() => mlJson(401, {}));
+  assert.equal(down.report.added, 0, 'sessão fora do ar: nada entra com link longo');
+  assert.equal(listItems(down.db).length, 0);
+  assert.equal(down.report.rejected['falha-link'], 2);
+  assert.match(down.report.errors[0], /o link curto \(meli\.la\) não foi criado/);
 });

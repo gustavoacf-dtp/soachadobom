@@ -36,9 +36,10 @@ Na aba Divulgações, "Busca automática de ofertas" procura promoções sozinha
 - **O que não entra:** produto sem foto, sem nota, repetido, de categoria não marcada, anúncio patrocinado ou que o gerador de link da loja recusou. O painel mostra, a cada busca, quantos foram descartados e por quê.
 - **Lojas que buscam:**
   - **Shopee:** API oficial de afiliados (a mesma que gera os links).
+  - **Mercado Livre:** a busca da própria Central de Afiliados (a caixa "Procurar" de `/afiliados/hub`), com a mesma sessão (cookie `ssid`) que cria o link `meli.la`. É uma API interna, sem documentação: pode mudar. Só entra na fila o item cujo link curto `meli.la` foi criado pela sessão (o link longo, reserva, não foi validado com venda real). **Cada link `meli.la` criado entra na lista pública "Minhas recomendações" do seu perfil de afiliado** (o ML faz isso com todo link gerado), então os produtos que a busca põe na fila aparecem lá.
   - **Magalu:** a vitrine pública da sua loja no Parceiro Magalu (Magazine Você), que traz os produtos no JSON da página. O site principal do Magalu bloqueia leitura automática.
   - **Amazon:** a página de resultados da Amazon Brasil (leitura comum, sem a Creators API). A Amazon às vezes responde com um desafio anti-robô; o app **não tenta resolver nem contornar**: reconhece, põe a Amazon em pausa por 30 minutos (aparece no painel) e tenta de novo depois. Espere que ela entre aos poucos.
-- **Mercado Livre não busca:** mesmo com a sessão logada (cookie ssid), o ML manda leituras automáticas para uma verificação anti-robô (captcha), e a API de busca só abre para um app autorizado (credenciais de desenvolvedor). AliExpress/Dafiti (a Awin só entrega produtos em feed, que pede uma chave própria) e Shein (link não validado) também aparecem no painel como "ainda não dá", com o motivo.
+- **Não buscam (aparecem no painel como "ainda não dá", com o motivo):** AliExpress e Dafiti (a Awin só entrega produtos em feed, que pede uma chave própria) e Shein (link não validado). As páginas públicas de lista do Mercado Livre mandam leitura automática para um captcha, mesmo logado; por isso o app usa a busca da Central de Afiliados, não essas páginas.
 - "Remover pendentes automáticos" limpa da fila o que a busca trouxe e ainda não foi enviado.
 
 ## Programas de afiliados
