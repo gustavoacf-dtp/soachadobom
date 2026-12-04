@@ -6,7 +6,12 @@ export const MASK = '••••';
 
 export function defaultAffiliates(env: Record<string, string | undefined> = process.env): AffiliateSettings {
   return {
-    ml: { tag: env.ML_TRACKING_TAG ?? '', token: env.ML_AUTH_TOKEN ?? '', mattTool: env.ML_MATT_TOOL ?? '' },
+    ml: {
+      tag: env.ML_TRACKING_TAG ?? '',
+      token: env.ML_AUTH_TOKEN ?? '',
+      mattTool: env.ML_MATT_TOOL ?? '',
+      sessionLinks: env.ML_SESSION_LINKS || 'sim',
+    },
     amazon: {
       tag: env.AMAZON_ASSOCIATE_TAG ?? '',
       credentialId: env.AMAZON_CREDENTIAL_ID ?? '',

@@ -395,7 +395,7 @@ $('#editForm').addEventListener('submit', async (e) => {
 
 // ---------- configurações ----------
 const AFF_FIELDS = {
-  ml: { title: 'Mercado Livre', store: 'mercadolivre', fields: [['tag', 'Tag de rastreamento'], ['mattTool', 'matt_tool (ID da ferramenta)'], ['token', 'Token de autenticação', true]] },
+  ml: { title: 'Mercado Livre', store: 'mercadolivre', fields: [['tag', 'Tag de rastreamento'], ['mattTool', 'matt_tool (ID da ferramenta)'], ['token', 'Token da sessão (cookie ssid)', true], ['sessionLinks', 'Link curto meli.la pela sessão (sim/não)']] },
   amazon: { title: 'Amazon', store: 'amazon', fields: [['tag', 'Tag de associado'], ['credentialId', 'ID da credencial API'], ['credentialSecret', 'Secret da credencial API', true], ['apiVersion', 'Versão da API']] },
   shopee: { title: 'Shopee', store: 'shopee', fields: [['appId', 'AppID'], ['appSecret', 'Senha da API', true]] },
   magalu: { title: 'Magalu', store: 'magalu', fields: [['store', 'Nome da loja']] },

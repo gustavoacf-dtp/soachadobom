@@ -3,7 +3,8 @@ import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
-import { convertLink, resolveUrl, STORE_LABELS, type ConvertContext, type StoreId } from './affiliates/index.ts';
+import { convertLink, resolveUrl, STORE_LABELS, type AffiliateSettings, type ConvertContext, type StoreId } from './affiliates/index.ts';
+import { sessionEnabled } from './affiliates/mercadolivre.ts';
 import { CATEGORY_OPTIONS, isValidCategory } from './categories.ts';
 import { APP_TZ, DATA_DIR, HOST, PANEL_PASSWORD, PUBLIC_DIR, USER_AGENT, WA_AUTH_DIR } from './config.ts';
 import { getKv, openDb, setKv, type Db } from './db.ts';
@@ -46,15 +47,21 @@ class HttpError extends Error {
 }
 
 /** O que já foi validado de verdade em cada programa (mostrado nas configurações). */
-const VALIDATION: Record<StoreId, { ok: boolean; note: string }> = {
-  shopee: { ok: true, note: 'Validado: API oficial devolve o link curto.' },
-  awin: { ok: true, note: 'Validado: Link Builder da Awin devolve o link.' },
-  aliexpress: { ok: true, note: 'Validado: gerado pela Awin (AliExpress BR & LATAM).' },
-  magalu: { ok: true, note: 'Loja validada (abre); confira um produto real antes de divulgar.' },
-  amazon: { ok: false, note: 'Confirme se a tag está correta (as brasileiras costumam terminar em -20).' },
-  mercadolivre: { ok: false, note: 'Formato do link ainda não validado com venda real.' },
-  shein: { ok: false, note: 'Formato do link ainda não validado.' },
-};
+function validationFor(a: AffiliateSettings): Record<StoreId, { ok: boolean; note: string }> {
+  return {
+    shopee: { ok: true, note: 'Validado: API oficial devolve o link curto.' },
+    awin: { ok: true, note: 'Validado: Link Builder da Awin devolve o link.' },
+    aliexpress: { ok: true, note: 'Validado: gerado pela Awin (AliExpress BR & LATAM).' },
+    magalu: { ok: true, note: 'Loja validada (abre); confira um produto real antes de divulgar.' },
+    amazon: /-\d{2}$/.test(a.amazon.tag.trim())
+      ? { ok: true, note: 'Tag no formato brasileiro (-20). O link usa ?tag=; a Creators API ainda não está integrada.' }
+      : { ok: false, note: 'Confirme se a tag está correta (as brasileiras costumam terminar em -20).' },
+    mercadolivre: sessionEnabled(a.ml)
+      ? { ok: true, note: 'Link curto meli.la criado pela sua sessão, como na barra de afiliados. Se o token expirar, o app usa o link longo, com aviso.' }
+      : { ok: false, note: 'Sem o token da sessão, o app usa o link longo, que ainda não foi validado com venda real.' },
+    shein: { ok: false, note: 'Formato do link ainda não validado.' },
+  };
+}
 
 export interface AppOptions {
   db?: Db;
@@ -342,7 +349,7 @@ export async function createApp(opts: AppOptions = {}) {
     template: getTemplate(db),
     defaultTemplate: DEFAULT_TEMPLATE,
     watermark: getWatermark(db),
-    validation: Object.fromEntries(Object.entries(VALIDATION).map(([k, v]) => [k, { ...v, label: STORE_LABELS[k as StoreId] }])),
+    validation: Object.fromEntries(Object.entries(validationFor(affiliates)).map(([k, v]) => [k, { ...v, label: STORE_LABELS[k as StoreId] }])),
   });
   app.get('/api/settings', async () => settingsPayload());
   app.put('/api/settings', async (req) => {

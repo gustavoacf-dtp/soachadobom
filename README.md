@@ -34,7 +34,9 @@ Mercado Livre, Amazon, Shopee, Magalu, Awin, AliExpress (via Awin) e Shein. Os v
 Situação de cada conversor:
 
 - **Validados com a API/loja real:** Shopee, Awin/AliExpress e Magalu.
-- **Pendentes de confirmação com venda real:** Mercado Livre (formato do link e validade do token), Amazon (tag do Associado; a Creators API ainda não está integrada, o link usa `?tag=`) e Shein (nome do parâmetro de rastreio). O painel mostra um aviso nesses casos.
+- **Mercado Livre:** com o token da sessão (cookie `ssid`), o app cria o link curto `meli.la` chamando os mesmos endereços internos da barra de afiliados (não há API oficial). Se a sessão expirar ou o Mercado Livre recusar, usa o link longo (`matt_word`/`matt_tool`), que sai com aviso porque não foi validado com venda real. Dá para desligar em Configurações ("Link curto meli.la pela sessão": não).
+- **Amazon:** o link usa `?tag=` com a sua tag de associado; a Creators API ainda não está integrada.
+- **Shein:** o nome do parâmetro de rastreio ainda não foi validado. O painel mostra um aviso.
 
 ## Estrutura
 

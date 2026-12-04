@@ -3,7 +3,8 @@ import type { AffiliateSettings, ConvertContext } from '../src/affiliates/types.
 
 /** Credenciais FALSAS, só para os testes. */
 export const FAKE: AffiliateSettings = {
-  ml: { tag: 'tag-ml-teste', token: 'token-ml', mattTool: '12345' },
+  // sessionLinks 'nao': os testes do link longo não passam pela sessão (a sessão tem testes próprios).
+  ml: { tag: 'tag-ml-teste', token: 'token-ml', mattTool: '12345', sessionLinks: 'nao' },
   amazon: { tag: 'loja-teste-20', credentialId: 'cid', credentialSecret: 'csec', apiVersion: '2.1' },
   shopee: { appId: '111', appSecret: 'segredo' },
   magalu: { store: 'minhaloja' },
