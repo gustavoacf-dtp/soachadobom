@@ -1,9 +1,14 @@
 import { createApp } from './app.ts';
-import { DATA_DIR, exposedWithoutPassword, HOST, PANEL_PASSWORD, PORT, WA_AUTH_DIR } from './config.ts';
+import { DATA_DIR, exposedWithoutPassword, HOST, PANEL_PASSWORD, PORT, TUNNEL_SECRET, WA_AUTH_DIR } from './config.ts';
 
-// Na nuvem o painel fica na internet e controla o WhatsApp: sem senha, não sobe.
-if (exposedWithoutPassword(HOST, PANEL_PASSWORD)) {
-  console.error(`ERRO: HOST=${HOST} deixa o painel acessível pela rede, mas PANEL_PASSWORD não está definida.`);
+// O painel controla o WhatsApp. Se ele fica acessível de fora do computador (rede ou túnel da
+// Cloudflare), sem senha não sobe.
+if (exposedWithoutPassword(HOST, PANEL_PASSWORD, TUNNEL_SECRET)) {
+  console.error(
+    TUNNEL_SECRET
+      ? 'ERRO: TUNNEL_SECRET publica o painel na internet pelo túnel da Cloudflare, mas PANEL_PASSWORD não está definida.'
+      : `ERRO: HOST=${HOST} deixa o painel acessível pela rede, mas PANEL_PASSWORD não está definida.`,
+  );
   console.error('Defina PANEL_PASSWORD (uma senha longa) no ambiente ou no .env e suba de novo.');
   process.exit(1);
 }
@@ -31,3 +36,13 @@ async function shutdown(): Promise<void> {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+// Quando o supervisor do PC (src/pc) é quem inicia o app, ele pede o desligamento por mensagem (no Windows
+// um SIGTERM mataria o processo sem deixar fechar o WhatsApp direito). Se o supervisor sumir, o app também
+// encerra: o WhatsApp só pode ficar ativo em um lugar.
+if (process.send) {
+  process.on('message', (m) => {
+    if (m === 'shutdown') void shutdown();
+  });
+  process.on('disconnect', () => void shutdown());
+}

@@ -14,7 +14,7 @@ npm run dev              # http://127.0.0.1:3000
 
 Na primeira vez, abra a aba **Conexão** e leia o QR Code (ou use o código por número de telefone). A sessão fica em `.wa-auth/` e reconecta sozinha.
 
-Outros comandos: `npm test` (testes), `npm run typecheck`, `npm start` (sem recarga automática).
+Outros comandos: `npm test` (testes), `npm run typecheck`, `npm start` (sem recarga automática), `npm run pc` (supervisor com túnel e atualização automática), `npm run segredos` (cria a senha do painel e o segredo do túnel no `.env`).
 
 ## O que o painel faz
 
@@ -43,6 +43,8 @@ Situação de cada conversor:
 ```
 src/
   server.ts, app.ts      servidor Fastify, rotas e SSE (tempo real)
+  access.ts              senha, segredo do túnel e trava de tentativas
+  pc/                    supervisor do PC: app, túnel da Cloudflare e atualização pelo GitHub
   affiliates/            um conversor por programa de afiliados
   products/              leitura do produto, card de imagem e legenda
   whatsapp/gateway.ts    conexão com o WhatsApp (Baileys), atrás de uma interface
@@ -50,18 +52,20 @@ src/
   categories.ts          as 17 categorias e o classificador
   importer.ts, pipeline.ts, repo.ts, db.ts, settings.ts
 public/                  painel (HTML, CSS e JS puro)
+worker/, wrangler.jsonc  Worker da Cloudflare (endereço fixo do painel)
+scripts/                 iniciar.cmd (liga tudo) e gerar-segredos.mjs
 test/                    testes (node --test)
 patches/                 correção do Baileys para enviar mídia a canais
 spikes/                  scripts de teste da Fase 0
 ```
 
-## Rodar na nuvem (24 horas)
+## Acesso de qualquer lugar, grátis (o app roda no seu PC)
 
-Para a automação seguir enviando com o computador desligado e atualizar a cada push no GitHub, veja [DEPLOY.md](DEPLOY.md): Docker, disco persistente em `/data`, senha obrigatória no painel e a Cloudflare na frente.
+O app roda no seu computador. Um Worker da Cloudflare dá o endereço fixo (`*.workers.dev`), um túnel `cloudflared` liga o PC a ele, e um supervisor mantém tudo no ar e atualiza o programa a cada push no GitHub. Com o PC desligado, nada é enviado. Passo a passo em [DEPLOY.md](DEPLOY.md); no dia a dia é só abrir `scripts\iniciar.cmd` (ou `npm run pc`).
 
 ## Segurança
 
-- O painel escuta só em `127.0.0.1` e recusa cabeçalhos `Host` que não sejam locais. Para expor na rede, defina `HOST` e `PANEL_PASSWORD`.
+- O painel escuta só em `127.0.0.1`. Pedidos com outro `Host` só entram trazendo o `TUNNEL_SECRET` (que só o Worker tem), e ainda precisam da `PANEL_PASSWORD`; erro repetido de senha pelo túnel bloqueia o IP por um tempo. Para expor na rede em vez do túnel, defina `HOST` e `PANEL_PASSWORD`.
 - Segredos aparecem mascarados no painel (`••••` + últimos 4 caracteres).
 - `.env`, `CLAUDE.md`, `.wa-auth/` e `data/` ficam fora do git.
 

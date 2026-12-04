@@ -25,7 +25,7 @@ function fakeGateway() {
   return g;
 }
 
-async function boot(extra: { panelPassword?: string } = {}) {
+async function boot(extra: { panelPassword?: string; tunnelSecret?: string } = {}) {
   // As credenciais de teste entram pelo ambiente, como entram a partir do .env.
   process.env.SHOPEE_APP_ID = FAKE.shopee.appId;
   process.env.SHOPEE_APP_SECRET = 'segredo-super-secreto-xyz9';
@@ -201,6 +201,77 @@ test('painel exposto na rede sem senha é recusado; local sem senha continua val
   assert.equal(exposedWithoutPassword('0.0.0.0', 'uma-senha'), false);
   assert.equal(exposedWithoutPassword('127.0.0.1', ''), false);
   assert.equal(exposedWithoutPassword('localhost', ''), false);
+});
+
+test('com o túnel da Cloudflare ligado, o painel sem senha também é recusado', () => {
+  assert.equal(exposedWithoutPassword('127.0.0.1', '', 'segredo-do-tunel'), true);
+  assert.equal(exposedWithoutPassword('127.0.0.1', 'uma-senha', 'segredo-do-tunel'), false);
+  assert.equal(exposedWithoutPassword('127.0.0.1', '', ''), false);
+});
+
+const TUNEL = 'segredo-do-tunel-de-teste';
+const SENHA = 'senha-longa-de-teste';
+const basicAuth = (pass: string) => ({ authorization: 'Basic ' + Buffer.from(`qualquer:${pass}`).toString('base64') });
+const viaTunel = (extra: Record<string, string> = {}) => ({ host: 'abc-def.trycloudflare.com', 'x-tunnel-secret': TUNEL, 'x-client-ip': '203.0.113.7', ...extra });
+
+test('túnel: só o Worker (segredo certo) entra com Host de fora, e ainda precisa da senha', async () => {
+  const { app } = await boot({ panelPassword: SENHA, tunnelSecret: TUNEL });
+
+  // Host de fora sem o segredo, ou com segredo errado: nem chega na senha.
+  const semSegredo = await app.inject({ url: '/api/state', headers: { host: 'abc-def.trycloudflare.com', ...basicAuth(SENHA) } });
+  assert.equal(semSegredo.statusCode, 403);
+  const errado = await app.inject({ url: '/api/state', headers: viaTunel({ 'x-tunnel-secret': 'outro-segredo', ...basicAuth(SENHA) }) });
+  assert.equal(errado.statusCode, 403);
+
+  // Segredo certo, mas sem a senha do painel.
+  assert.equal((await app.inject({ url: '/api/state', headers: viaTunel() })).statusCode, 401);
+  assert.equal((await app.inject({ url: '/api/state', headers: viaTunel(basicAuth('errada')) })).statusCode, 401);
+
+  // Segredo certo e senha certa.
+  const ok = await app.inject({ url: '/api/state', headers: viaTunel(basicAuth(SENHA)) });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().wa.state, 'disconnected');
+
+  // O acesso local continua como antes (sem segredo de túnel).
+  assert.equal((await app.inject({ url: '/api/state', headers: basicAuth(SENHA) })).statusCode, 200);
+  await app.close();
+});
+
+test('túnel sem TUNNEL_SECRET configurado nunca deixa um Host de fora entrar', async () => {
+  const { app } = await boot({ panelPassword: SENHA, tunnelSecret: '' });
+  // Cabeçalho vazio ou ausente não pode "bater" com um segredo vazio.
+  const a = await app.inject({ url: '/api/state', headers: { host: 'abc.trycloudflare.com', 'x-tunnel-secret': '', ...basicAuth(SENHA) } });
+  assert.equal(a.statusCode, 403);
+  const b = await app.inject({ url: '/api/state', headers: { host: 'abc.trycloudflare.com', ...basicAuth(SENHA) } });
+  assert.equal(b.statusCode, 403);
+  await app.close();
+});
+
+test('túnel: erros de senha repetidos bloqueiam aquele IP por um tempo; acerto zera a conta', async () => {
+  const { app } = await boot({ panelPassword: SENHA, tunnelSecret: TUNEL });
+  const tentar = (pass: string, ip = '203.0.113.7') => app.inject({ url: '/api/state', headers: viaTunel({ 'x-client-ip': ip, ...basicAuth(pass) }) });
+
+  // 7 erros seguidos e um acerto: a conta volta a zero.
+  for (let i = 0; i < 7; i++) assert.equal((await tentar('errada')).statusCode, 401);
+  assert.equal((await tentar(SENHA)).statusCode, 200);
+  for (let i = 0; i < 7; i++) assert.equal((await tentar('errada')).statusCode, 401, 'depois do acerto a conta recomeça');
+
+  // 8º erro seguido: a partir daqui, nem a senha certa passa.
+  assert.equal((await tentar('errada')).statusCode, 401);
+  const bloqueado = await tentar(SENHA);
+  assert.equal(bloqueado.statusCode, 429);
+  assert.match(bloqueado.json().error, /tentativas/i);
+
+  // Pedidos sem senha (o convite do navegador, as checagens do supervisor) não contam como erro.
+  for (let i = 0; i < 12; i++) {
+    const semSenha = await app.inject({ url: '/api/state', headers: viaTunel({ 'x-client-ip': '192.0.2.50' }) });
+    assert.equal(semSenha.statusCode, 401);
+  }
+
+  // Outro IP não é afetado, e o acesso local nunca é barrado por isso.
+  assert.equal((await tentar(SENHA, '198.51.100.9')).statusCode, 200);
+  assert.equal((await app.inject({ url: '/api/state', headers: basicAuth(SENHA) })).statusCode, 200);
+  await app.close();
 });
 
 test('rejeita Host que não é local (proteção contra DNS rebinding)', async () => {

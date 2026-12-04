@@ -448,8 +448,48 @@ $('#btnTestConvert').addEventListener('click', async () => {
 });
 
 // ---------- tempo real ----------
+// Pelo túnel da Cloudflare o SSE não passa (o Worker responde 204 e o navegador desiste). Nesse caso, e
+// sempre que a conexão cair, o painel passa a consultar o estado a cada poucos segundos.
+// Uma consulta leve a cada 10 s, só com a aba visível (o plano grátis da Cloudflare tem limite diário).
+let pollTimer = null;
+let lastJobSig = null;
+async function pollOnce() {
+  if (document.visibilityState === 'hidden') return;
+  try {
+    const state = await api('/api/state');
+    S.wa = state.wa;
+    renderWa();
+    S.schedule = state.schedule;
+    renderSchedState();
+    const before = JSON.stringify(S.counts);
+    S.counts = state.counts;
+    if (JSON.stringify(state.counts) !== before) refreshQueueSoon();
+    if (state.jobSig !== lastJobSig) {
+      lastJobSig = state.jobSig;
+      S.job = (await api('/api/job')).job;
+      renderJob();
+    }
+  } catch {
+    // sem rede ou computador desligado: tenta de novo no próximo ciclo
+  }
+}
+function startPolling() {
+  if (pollTimer) return;
+  pollOnce();
+  pollTimer = setInterval(pollOnce, 10_000);
+}
+function stopPolling() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (pollTimer && document.visibilityState === 'visible') pollOnce();
+});
+
 function connectEvents() {
   const es = new EventSource('/api/events');
+  es.onopen = stopPolling;
+  es.onerror = startPolling;
   es.addEventListener('wa', (e) => {
     S.wa = JSON.parse(e.data);
     renderWa();

@@ -1,0 +1,11 @@
+{
+  // Porta de entrada do painel na Cloudflare (Worker grátis). O app mesmo roda no computador:
+  // veja DEPLOY.md. O segredo TUNNEL_SECRET é cadastrado no painel da Cloudflare, nunca aqui.
+  "name": "soachadobom",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "durable_objects": {
+    "bindings": [{ "name": "REGISTRY", "class_name": "Registry" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Registry"] }]
+}

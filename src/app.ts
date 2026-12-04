@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
@@ -6,7 +5,8 @@ import Fastify from 'fastify';
 import { convertLink, resolveUrl, STORE_LABELS, type AffiliateSettings, type ConvertContext, type StoreId } from './affiliates/index.ts';
 import { sessionEnabled } from './affiliates/mercadolivre.ts';
 import { CATEGORY_OPTIONS, isValidCategory } from './categories.ts';
-import { APP_TZ, DATA_DIR, HOST, PANEL_PASSWORD, PUBLIC_DIR, USER_AGENT, WA_AUTH_DIR } from './config.ts';
+import { basicPassword, LOCAL_HOST_RE, LoginThrottle, sameSecret } from './access.ts';
+import { APP_TZ, DATA_DIR, HOST, PANEL_PASSWORD, PUBLIC_DIR, TUNNEL_SECRET, USER_AGENT, WA_AUTH_DIR } from './config.ts';
 import { getKv, openDb, setKv, type Db } from './db.ts';
 import { linksFromFile, MAX_FILE_LINKS, MAX_TEXT_LINKS } from './importer.ts';
 import { runBatch, type LinkResult } from './pipeline.ts';
@@ -66,6 +66,8 @@ function validationFor(a: AffiliateSettings): Record<StoreId, { ok: boolean; not
 export interface AppOptions {
   /** Senha do painel (HTTP Basic, qualquer usuário). Padrão: PANEL_PASSWORD do ambiente. */
   panelPassword?: string;
+  /** Segredo que o Worker da Cloudflare envia no cabeçalho x-tunnel-secret. Padrão: TUNNEL_SECRET do ambiente. */
+  tunnelSecret?: string;
   db?: Db;
   gateway?: WhatsAppGateway;
   fetchFn?: typeof fetch;
@@ -131,23 +133,35 @@ export async function createApp(opts: AppOptions = {}) {
     clients.clear();
   });
 
-  // Proteções do painel: só aceita Host local (contra DNS rebinding) e, se houver senha, exige login.
-  // /healthz fica aberto para o serviço de hospedagem saber se o app está de pé (não revela nada).
+  // Proteções do painel:
+  //  - escutando só no computador, aceita Host local (contra DNS rebinding); com outro Host, só passa
+  //    quem traz o segredo do túnel, ou seja, o Worker da Cloudflare;
+  //  - se houver senha, exige login, e quem erra muitas vezes pelo túnel é barrado por um tempo.
+  // /healthz fica aberto para saber se o app está de pé (não revela nada).
   const panelPassword = opts.panelPassword ?? PANEL_PASSWORD;
+  const tunnelSecret = opts.tunnelSecret ?? TUNNEL_SECRET;
+  const throttle = new LoginThrottle();
   app.addHook('onRequest', async (req, reply) => {
     if (req.url === '/healthz') return;
+    let viaTunnel = false;
     if (HOST === '127.0.0.1' || HOST === 'localhost') {
-      const host = (req.headers.host ?? '').toLowerCase();
-      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return reply.code(403).send({ error: 'Host não permitido.' });
+      if (!LOCAL_HOST_RE.test((req.headers.host ?? '').toLowerCase())) {
+        if (!sameSecret(req.headers['x-tunnel-secret'], tunnelSecret)) return reply.code(403).send({ error: 'Host não permitido.' });
+        viaTunnel = true;
+      }
     }
     if (panelPassword) {
-      const header = req.headers.authorization ?? '';
-      const given = header.startsWith('Basic ') ? Buffer.from(header.slice(6), 'base64').toString().split(':').slice(1).join(':') : '';
-      const a = crypto.createHash('sha256').update(given).digest();
-      const b = crypto.createHash('sha256').update(panelPassword).digest();
-      if (!crypto.timingSafeEqual(a, b)) {
+      const ip = viaTunnel ? String(req.headers['x-client-ip'] ?? '') || 'desconhecido' : '';
+      if (viaTunnel && throttle.isBlocked(ip)) {
+        return reply.code(429).send({ error: 'Muitas tentativas de senha. Tente de novo em alguns minutos.' });
+      }
+      if (!sameSecret(basicPassword(req.headers.authorization), panelPassword)) {
+        // Só conta como erro quem mandou uma senha errada: o primeiro pedido do navegador, sem senha,
+        // é só o convite para digitar (e as checagens do supervisor também não têm senha).
+        if (viaTunnel && req.headers.authorization) throttle.fail(ip);
         return reply.code(401).header('WWW-Authenticate', 'Basic realm="Só Achado Bom"').send('Autenticação necessária');
       }
+      if (viaTunnel) throttle.clear(ip);
     }
   });
 
@@ -165,6 +179,8 @@ export async function createApp(opts: AppOptions = {}) {
     schedule: scheduler.snapshot(),
     counts: countsByStatus(db),
     tz: APP_TZ,
+    // Assinatura da geração em lote: o painel (sem SSE, pelo túnel) só busca /api/job quando ela muda.
+    jobSig: job ? `${job.id}:${job.done}:${job.finished ? 1 : 0}` : null,
   });
 
   app.get('/healthz', async () => ({ ok: true }));

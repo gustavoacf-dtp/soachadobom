@@ -10,9 +10,20 @@ export const HOST = process.env.HOST ?? '127.0.0.1';
 export const PANEL_PASSWORD = process.env.PANEL_PASSWORD ?? '';
 export const APP_TZ = process.env.APP_TZ ?? 'America/Sao_Paulo';
 
-/** Painel acessível de fora do computador (ex.: HOST=0.0.0.0 na nuvem) e sem senha: nunca deve subir assim. */
-export function exposedWithoutPassword(host: string, password: string): boolean {
-  return !password && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+/**
+ * Segredo combinado com o Worker da Cloudflare. Com ele, o Worker pode falar com o painel pelo
+ * túnel (Host diferente de localhost). Sem ele, só o próprio computador acessa o painel.
+ */
+export const TUNNEL_SECRET = process.env.TUNNEL_SECRET ?? '';
+
+/**
+ * Painel acessível de fora do computador e sem senha: nunca deve subir assim.
+ * Vale para HOST aberto na rede (nuvem) e também para o túnel da Cloudflare (TUNNEL_SECRET),
+ * que publica na internet um painel que está escutando só em 127.0.0.1.
+ */
+export function exposedWithoutPassword(host: string, password: string, tunnelSecret = ''): boolean {
+  if (password) return false;
+  return !!tunnelSecret || !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
 }
 export const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';

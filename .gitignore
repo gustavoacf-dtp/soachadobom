@@ -12,4 +12,6 @@ data/
 
 node_modules/
 spikes/out/
+.wrangler/
+.dev.vars
 *.log

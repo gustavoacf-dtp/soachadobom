@@ -1,67 +1,121 @@
-# Colocar o Só Achado Bom no ar, 24 horas por dia
+# Painel pelo seu computador, com endereço da Cloudflare (grátis)
 
-Objetivo: depois de programar a automação no painel, ela continua enviando as ofertas com o seu computador desligado, e cada push no GitHub atualiza o programa sozinho.
+O programa continua rodando **no seu computador** (é ele que mantém o WhatsApp conectado e envia as ofertas). A Cloudflare só dá um **endereço fixo na internet** para você abrir o painel de qualquer lugar, e o GitHub atualiza o programa sozinho. Custo: R$ 0.
+
+> **O que isso NÃO faz:** com o computador desligado, em repouso ou sem internet, **nada é enviado**. A automação volta sozinha quando o computador volta. Se um dia quiser o envio com o computador desligado, é preciso um servidor 24 h (veja "Alternativa paga" no fim).
 
 ## Como as peças se encaixam
 
 ```
-GitHub (push na main) ──► Railway: constrói a imagem (Dockerfile) e reinicia o app
-                              │ disco fixo montado em /data (fila, programação, sessão do WhatsApp)
-                              ▼
-                  Cloudflare: seu domínio, HTTPS e proteção ──► você, no painel
+você (celular ou outro PC)
+   │  https://soachadobom.<sua-conta>.workers.dev   (pede a senha do painel)
+   ▼
+Worker da Cloudflare ── guarda o endereço atual do túnel e repassa o tráfego
+   ▼
+túnel (cloudflared, no seu PC) ──► app (127.0.0.1:3000) ──► WhatsApp
+
+GitHub (push na main) ──► o supervisor do seu PC confere a cada 10 min, atualiza e reinicia o app
 ```
 
-- **Railway** (ou Fly.io, Render, uma VPS) roda o programa 24 horas e atualiza a cada push. É ele quem faz o "atualizou o GitHub, atualizou o app".
-- **Cloudflare** fica na frente: domínio, HTTPS e, se quiser, login extra (Cloudflare Access).
-- **Por que não rodar dentro da Cloudflare?** O Workers/Pages não mantém a conexão com o WhatsApp. O Cloudflare Containers apaga o disco ao reiniciar, e a sessão do WhatsApp se perderia a cada atualização.
+- **Worker** (`worker/index.js`, publicado pela Cloudflare a cada push): é o endereço que não muda. Só repassa o que chega com o segredo certo e mostra "Painel fora do ar" quando o computador está desligado.
+- **Túnel** (`cloudflared`): liga o seu PC à Cloudflare sem abrir portas no roteador. É o modo "rápido" e grátis, sem domínio: o endereço dele muda a cada reinício, e por isso o PC **avisa o Worker** do endereço novo sozinho.
+- **Supervisor** (`scripts\iniciar.cmd`): mantém o app e o túnel no ar (sobem de novo se caírem) e atualiza o programa a partir do GitHub.
+- **Duas travas:** o app só aceita pedidos de fora que tragam o `TUNNEL_SECRET` (só o Worker tem), e ainda exige a `PANEL_PASSWORD`. Quem erra a senha 8 vezes em 10 minutos fica bloqueado por um tempo.
 
-## Antes de começar
+## Passo a passo (uma vez só)
 
-1. **Pare o programa no seu computador** (feche o `npm run dev`). O WhatsApp só aceita uma conexão desta sessão por vez.
-2. Tenha o repositório atualizado no GitHub (`gustavoacf-dtp/soachadobom`) com o `Dockerfile` desta pasta.
+### 1. Prepare o computador
 
-## Passo a passo no Railway
+1. **Feche o `npm run dev`.** O WhatsApp só pode ficar ativo em um lugar, e o supervisor se recusa a subir se já houver um app na porta 3000.
+2. Gere as senhas (não aparecem na tela; ficam no `.env`, que não vai para o GitHub):
 
-> Os nomes dos botões podem mudar um pouco. Confira o preço atual do plano: volume de disco exige plano pago.
+   ```powershell
+   npm run segredos
+   ```
 
-1. Crie a conta em railway.com e entre com o GitHub.
-2. **New Project → Deploy from GitHub repo** → escolha `soachadobom`, branch `main`. O Railway acha o `Dockerfile` sozinho.
-3. **Volume:** no serviço, adicione um **Volume** com o caminho de montagem `/data`. É ele que guarda a sessão do WhatsApp, a fila e a programação. **Sem o volume, cada atualização apagaria a sessão.**
-4. **Variables (variáveis):**
-   - `PANEL_PASSWORD`: **obrigatória**. Use uma senha longa. Sem ela o programa se recusa a subir, porque o painel controla o seu WhatsApp. Ao abrir o painel, digite qualquer nome de usuário e esta senha.
-   - As credenciais do seu `.env`: `ML_TRACKING_TAG`, `ML_MATT_TOOL`, `ML_AUTH_TOKEN`, `AMAZON_ASSOCIATE_TAG`, `SHOPEE_APP_ID`, `SHOPEE_APP_SECRET`, `MAGALU_STORE`, `AWIN_PUBLISHER_ID`, `AWIN_OAUTH_TOKEN`, `SHEIN_AFFILIATE_TOKEN` e as demais do `.env.example`. Elas só semeiam a primeira execução. Depois, edite pela aba Configurações do painel.
-   - `HOST`, `PORT`, `DATA_DIR`, `WA_AUTH_DIR` e `APP_TZ` já vêm no Dockerfile. Não precisa criar.
-5. **Settings → Networking → Generate Domain.** Abra o endereço, digite a senha e o painel aparece. Se aparecer erro, veja os **Logs** do serviço.
-6. **Conectar o WhatsApp na nuvem:** aba Conexão, leia o QR Code (ou use o número de telefone). No celular, em Aparelhos conectados, remova o aparelho antigo do seu computador.
-7. **Recadastre o que ficou no computador:** canais/grupos de destino (cole o link do canal), horário, intervalo e categorias. O banco local não é copiado para a nuvem.
-8. **Ligue a automação:** aba Automação, **Retomar**. Pode fechar o computador. O estado ligado ou pausado fica salvo no volume e sobrevive às atualizações.
+3. Abra o `.env` e anote onde estão `PANEL_PASSWORD` (a senha para abrir o painel; qualquer nome de usuário serve) e `TUNNEL_SECRET` (você vai colar na Cloudflare no passo 3). Não envie esses valores a ninguém.
 
-## Cloudflare na frente (domínio e proteção)
+### 2. Baixe o `cloudflared`
 
-Precisa de um domínio gerenciado na Cloudflare. Sem domínio, siga só com o endereço do Railway, que já pede senha.
+1. Em https://github.com/cloudflare/cloudflared/releases/latest baixe `cloudflared-windows-amd64.exe`.
+2. Salve como `C:\Users\gustavo\tools\cloudflared\cloudflared.exe` (crie a pasta). Se preferir outro lugar, defina `CLOUDFLARED_PATH` no `.env`.
 
-1. No Railway: **Settings → Networking → Custom Domain**, por exemplo `painel.seudominio.com.br`. Ele mostra um registro CNAME.
-2. Na Cloudflare, em **DNS**, crie esse CNAME com o **proxy ligado** (nuvem laranja).
-3. Em **SSL/TLS**, use o modo **Full**. Não use "Flexible" (cria loop de redirecionamento) nem "Full (strict)" (pode quebrar a emissão do certificado no Railway).
-4. Opcional: em **Zero Trust → Access**, crie um aplicativo para `painel.seudominio.com.br` com login por e-mail. É uma segunda trava antes da senha do painel.
+### 3. Publique o Worker na Cloudflare
 
-## Atualizar o programa
+O repositório já traz o `wrangler.jsonc`, então a configuração padrão do Workers Builds (**Comando de implantação:** `npx wrangler deploy`, diretório raiz `/`, comando de build vazio) funciona.
 
-- Faça o push na `main`. O Railway constrói de novo e reinicia o app em cerca de 1 a 2 minutos. O WhatsApp reconecta sozinho, sem novo QR Code, porque a sessão está no volume.
-- O GitHub roda os testes a cada push (`.github/workflows/ci.yml`). No Railway, ative **Wait for CI** no serviço: assim uma versão com teste quebrado não vai ao ar.
-- Se uma oferta estiver sendo enviada na hora do reinício, ela vira "falhou: confira o canal". Confira o canal antes de reenviar. Prefira atualizar fora do horário de envio.
+1. Faça o push deste código para a `main` do GitHub e conclua a tela **Configurar seu aplicativo** (nome `soachadobom`) clicando em **Implantar**.
+2. Na página do Worker: **Configurações → Variáveis e segredos → Adicionar**. Tipo **Segredo**, nome `TUNNEL_SECRET`, valor igual ao do `.env`. Salve e implante.
+3. Ainda em **Configurações**, veja o endereço `https://soachadobom.<sua-conta>.workers.dev` (em **Domínios e rotas**). Se pedir para escolher um subdomínio `workers.dev`, escolha um.
+4. No `.env`, acrescente: `TUNNEL_WORKER_URL=https://soachadobom.<sua-conta>.workers.dev` (sem barra no fim).
+
+### 4. Ligue
+
+Dê dois cliques em `scripts\iniciar.cmd` (ou rode `npm run pc`). Deve aparecer algo assim:
+
+```
+Supervisor iniciado.
+Painel público (com senha): https://soachadobom.<sua-conta>.workers.dev
+[app] Só Achado Bom - Guto e Ka: http://127.0.0.1:3000
+Túnel da Cloudflare no ar: https://....trycloudflare.com
+Endereço do túnel enviado ao Worker.
+Pronto: o painel responde em https://soachadobom.<sua-conta>.workers.dev (pede a senha).
+```
+
+Abra o endereço do Worker, digite qualquer usuário e a `PANEL_PASSWORD`. Na aba Conexão, o WhatsApp reconecta sozinho (a sessão está em `.wa-auth/`). A automação continua **ligada ou pausada como você deixou**.
+
+Deixe a janela aberta (pode minimizar). Para parar: Ctrl+C ou feche a janela.
+
+## Deixar sempre no ar
+
+- **Ligar com o Windows:** `Win + R`, digite `shell:startup`, crie nessa pasta um atalho para `scripts\iniciar.cmd`.
+- **Não deixar o PC dormir** (mudança de configuração do Windows: faça você, se concordar). No PowerShell:
+
+  ```powershell
+  powercfg /change standby-timeout-ac 0
+  powercfg /change hibernate-timeout-ac 0
+  ```
+
+  Em notebook, também deixe "ao fechar a tampa" como **Não fazer nada** (Painel de Controle → Opções de Energia). Desligar só a tela pode.
+- **Atualizações do Windows** reiniciam o computador sozinhas: configure o "horário ativo" para cobrir os horários de envio.
+- O app guarda o estado (ligado ou pausado, fila, programação). Depois de um reinício ele segue de onde parou.
+
+## Atualização automática pelo GitHub
+
+A cada 10 minutos (`UPDATE_CHECK_MIN`) o supervisor consulta a `main`. Se houver versão nova **e for seguro**, ele para o app, avança o código (só avanço simples, nunca mistura), roda `npm ci` se as dependências mudaram e sobe o app de novo.
+
+- **Só atualiza** se o PC estiver na branch `main`, sem alterações locais ainda não salvas num commit e sem commits que o GitHub não tenha. Caso contrário, adia e avisa uma vez no log. Se você mexe no código neste mesmo computador, faça o commit e o push e ele acompanha.
+- **Desfaz sozinho** se o app novo cair em menos de 60 s, ou se o `npm ci` falhar: volta para a versão anterior e marca a nova como defeituosa (`data\update-bloqueado.json`) para não tentar de novo.
+- Mudou o próprio supervisor (`src/pc/`, `scripts/`)? Ele reinicia inteiro. Essa parte **não tem** o desfazer automático; o CI do GitHub (typecheck e testes) existe para barrar erro antes.
+- Se uma oferta estiver sendo enviada na hora de reiniciar, ela vira "falhou: confira o canal". Confira o canal antes de reenviar.
+- Desligar: `AUTO_UPDATE=nao` no `.env`. O log fica em `data\logs\supervisor.log`.
+
+## O painel pelo túnel
+
+- O painel **consulta o estado a cada 10 s** (só com a aba visível), em vez de tempo real: o túnel rápido não aceita a conexão contínua (SSE) que o painel usa no computador. O painel aberto no próprio PC (`http://127.0.0.1:3000`) continua em tempo real.
+- O plano grátis do Worker tem limite de 100 mil pedidos por dia: uma aba aberta o dia todo usa cerca de 8 mil.
+- O túnel rápido da Cloudflare **não tem garantia de disponibilidade**. O supervisor confere o caminho completo a cada 4 minutos e reinicia o túnel se ele parar de responder. Se isso virar problema, o passo seguinte é um túnel fixo, que exige um domínio.
+
+## Problemas comuns
+
+| O supervisor ou a página diz | O que fazer |
+| --- | --- |
+| `o Worker recusou o segredo (401)` | O `TUNNEL_SECRET` do Worker (Cloudflare) é diferente do `.env`. Cadastre de novo, igual. |
+| `o app recusou o segredo do Worker (403)` | Mesmo caso, ou o app subiu antes de o `.env` ter o segredo: feche tudo e abra o `iniciar.cmd`. |
+| `o Worker respondeu 404` | `TUNNEL_WORKER_URL` errado, ou o Worker ainda não foi publicado. |
+| Página "Painel ainda não configurado" | O Worker não tem o segredo `TUNNEL_SECRET`, ou o PC ainda não se registrou. |
+| Página "Painel fora do ar" | Computador desligado, sem internet ou `iniciar.cmd` fechado. Volta sozinha. |
+| `já existe um app respondendo na porta 3000` | Há um `npm run dev` aberto. Feche-o. |
+| `defina PANEL_PASSWORD` | Rode `npm run segredos`. |
+| `Muitas tentativas de senha` | Espere uns 10 minutos. |
+| `cloudflared: spawn ... ENOENT` | O `cloudflared.exe` não está em `C:\Users\gustavo\tools\cloudflared\`. Veja o passo 2. |
 
 ## Cuidados
 
-- **Segurança:** o painel guarda seus tokens de afiliado e controla o WhatsApp. Nunca coloque `PANEL_PASSWORD` no GitHub e nunca desligue a senha.
-- **WhatsApp:** o app usa uma conexão não oficial (Baileys). O WhatsApp pode limitar contas que enviam muito ou de servidores na nuvem. Mantenha um ritmo moderado e acompanhe o canal.
-- **Perdeu o volume?** Você só precisa ler o QR Code de novo e recadastrar os destinos.
-- **Testar a imagem no seu computador** (precisa do Docker):
+- **Segurança:** o painel guarda seus tokens de afiliado e controla o WhatsApp. Nunca coloque `PANEL_PASSWORD` nem `TUNNEL_SECRET` no GitHub, em prints ou em mensagens. Se vazar, rode de novo `npm run segredos` depois de apagar a linha do `.env`, e cadastre o novo `TUNNEL_SECRET` na Cloudflare.
+- **WhatsApp:** o app usa uma conexão não oficial (Baileys). Mantenha um ritmo moderado e acompanhe o canal.
+- **Só um lugar por vez:** a sessão do WhatsApp (`.wa-auth/`) só pode estar ativa em um app. Não rode o `npm run dev` junto com o supervisor.
 
-  ```powershell
-  docker build -t soachadobom .
-  docker run --rm -p 3000:3000 -e PANEL_PASSWORD=troque-esta-senha -v soa-dados:/data soachadobom
-  ```
+## Alternativa paga: servidor 24 h
 
-  Abra http://localhost:3000 (qualquer usuário, senha igual à de `PANEL_PASSWORD`).
-- **Outras hospedagens:** o mesmo `Dockerfile` serve para Fly.io, Render ou uma VPS. Em todas, monte um volume em `/data` e defina `PANEL_PASSWORD`.
+Para enviar com o computador desligado, o app precisa de um servidor com disco fixo (Railway, Fly.io, Render, uma VPS). O `Dockerfile` e o `.dockerignore` deste repositório servem para isso: monte um volume em `/data`, defina `PANEL_PASSWORD`, e use `HOST=0.0.0.0`. O Cloudflare Workers/Pages não mantém o WhatsApp e o Cloudflare Containers apaga o disco ao reiniciar, então não servem sozinhos. A imagem Docker nunca foi construída neste projeto: o primeiro deploy seria o teste.
