@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Só Achado Bom · Guto e Ka</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">🛍️ Só Achado Bom <span>Guto e Ka</span></div>
+  <div id="topPill" class="pill"><span class="dot"></span><span id="topPillText">Carregando…</span></div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="conexao" class="on">Conexão</button>
+  <button data-tab="automacao">Automação</button>
+  <button data-tab="divulgacoes">Divulgações</button>
+  <button data-tab="config">Configurações</button>
+</nav>
+
+<main>
+  <!-- ============ CONEXÃO ============ -->
+  <section id="tab-conexao" class="tab">
+    <div class="card">
+      <div class="status-line"><span class="dot" id="waDot"></span><div id="waText" class="status-text">—</div></div>
+      <div id="waError" class="muted small"></div>
+
+      <div id="waLink" hidden>
+        <div class="seg" id="waMethods">
+          <button data-method="qr" class="on">QR Code</button>
+          <button data-method="phone">Número de telefone</button>
+        </div>
+        <div id="methodQr" class="method">
+          <img id="qrImg" alt="QR Code do WhatsApp" width="260" height="260" hidden>
+          <p class="muted" id="qrHint">Gerando o QR Code…</p>
+          <p class="muted small">No celular: WhatsApp → Aparelhos conectados → Conectar um aparelho.</p>
+        </div>
+        <div id="methodPhone" class="method" hidden>
+          <label>Número com país e DDD (somente dígitos)
+            <input id="phoneInput" inputmode="numeric" placeholder="5561999998888" autocomplete="off">
+          </label>
+          <button id="btnPair" class="btn">Gerar código</button>
+          <div id="pairCode" class="pair-code" hidden></div>
+          <p class="muted small">No celular: WhatsApp → Aparelhos conectados → Conectar com número de telefone, e digite o código.</p>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button id="btnLogout" class="btn ghost danger" hidden>Desconectar este WhatsApp</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Destinos das divulgações</h2>
+      <p class="muted small">Marque um ou mais canais ou grupos. As divulgações só vão para os destinos marcados.</p>
+      <div id="destList" class="dest-list"></div>
+      <div class="row wrap">
+        <input id="channelLink" class="grow" placeholder="Cole o link do canal (whatsapp.com/channel/…)">
+        <button id="btnAddChannel" class="btn">Adicionar canal</button>
+        <button id="btnSyncGroups" class="btn ghost">Buscar meus grupos</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ AUTOMAÇÃO ============ -->
+  <section id="tab-automacao" class="tab" hidden>
+    <div class="card">
+      <div class="row between wrap">
+        <div>
+          <h2 style="margin:0">Automação de envios</h2>
+          <div id="schedState" class="muted"></div>
+        </div>
+        <button id="btnToggleRun" class="btn big">…</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Horário e intervalo</h2>
+      <div class="grid3">
+        <label>Horário de início <input type="time" id="schedStart"></label>
+        <label>Horário de término <input type="time" id="schedEnd"></label>
+        <label>Intervalo entre envios (min) <input type="number" id="schedInterval" min="1" max="720"></label>
+      </div>
+      <p class="muted small" id="schedHint"></p>
+    </div>
+
+    <div class="card">
+      <h2>Categorias de produtos</h2>
+      <p class="muted small">A automação só envia itens das categorias marcadas. Com “Todas”, envia qualquer item.</p>
+      <div id="catGrid" class="cat-grid"></div>
+      <div class="row" style="margin-top:12px"><button id="btnSaveSchedule" class="btn">Salvar programação</button></div>
+    </div>
+  </section>
+
+  <!-- ============ DIVULGAÇÕES ============ -->
+  <section id="tab-divulgacoes" class="tab" hidden>
+    <div class="card">
+      <h2>Gerar divulgações</h2>
+      <label>Links dos produtos (um por linha, até 10)
+        <textarea id="linksText" rows="6" placeholder="https://www.mercadolivre.com.br/…&#10;https://www.amazon.com.br/dp/…"></textarea>
+      </label>
+      <div class="muted small" id="linksCount">0/10 links</div>
+
+      <div class="row wrap" style="margin-top:10px">
+        <label class="btn ghost file-btn">Importar planilha (CSV ou XLSX, até 50 links)
+          <input type="file" id="fileInput" accept=".csv,.xlsx,.txt" hidden>
+        </label>
+        <span id="fileInfo" class="muted small"></span>
+        <button id="btnClearFile" class="btn ghost small" hidden>Remover planilha</button>
+      </div>
+
+      <div class="row wrap" style="margin-top:12px">
+        <label class="inline">Categoria do lote
+          <select id="batchCategory"></select>
+        </label>
+        <button id="btnGenerate" class="btn big">Gerar divulgações</button>
+      </div>
+      <div id="jobBox" class="job" hidden></div>
+    </div>
+
+    <div class="card">
+      <div class="row between wrap">
+        <h2 style="margin:0">Fila de divulgação</h2>
+        <label class="inline">Mostrar
+          <select id="queueFilter">
+            <option value="">Todos</option>
+            <option value="pending">Pendentes</option>
+            <option value="sent">Enviados</option>
+            <option value="failed">Com falha</option>
+          </select>
+        </label>
+      </div>
+      <div id="queueCounts" class="muted small"></div>
+      <div class="table-wrap"><table id="queueTable"><thead>
+        <tr><th>#</th><th>Status</th><th>Loja</th><th>Categoria</th><th>Produto</th><th>Preço</th><th></th></tr>
+      </thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ============ CONFIGURAÇÕES ============ -->
+  <section id="tab-config" class="tab" hidden>
+    <div class="card">
+      <h2>Parâmetros de afiliados</h2>
+      <p class="muted small">Os segredos aparecem mascarados. Para trocar um, digite o valor novo.</p>
+      <div id="affForm"></div>
+      <div class="row wrap" style="margin-top:14px">
+        <input id="testUrl" class="grow" placeholder="Cole um link de produto para testar a conversão">
+        <button id="btnTestConvert" class="btn ghost">Testar conversão</button>
+      </div>
+      <pre id="testResult" class="result" hidden></pre>
+    </div>
+
+    <div class="card">
+      <h2>Mensagem e imagem</h2>
+      <label>Marca d'água da imagem <input id="watermark"></label>
+      <label>Modelo da legenda
+        <textarea id="template" rows="14"></textarea>
+      </label>
+      <p class="muted small">Marcadores: {headline} {name} {highlights} {priceFrom} {priceTo} {discount} {link}. Linhas com marcador vazio (ex.: sem preço “De”) são omitidas.</p>
+      <div class="row wrap">
+        <button id="btnResetTemplate" class="btn ghost">Restaurar modelo padrão</button>
+      </div>
+    </div>
+
+    <div class="row"><button id="btnSaveSettings" class="btn big">Salvar configurações</button></div>
+  </section>
+</main>
+
+<dialog id="editDialog">
+  <form method="dialog" id="editForm">
+    <h2>Editar item <span id="editId"></span></h2>
+    <label>Chamada <input name="headline"></label>
+    <label>Nome do produto <input name="name"></label>
+    <label>Destaques <textarea name="highlights" rows="2"></textarea></label>
+    <div class="grid3">
+      <label>Preço De (R$) <input name="priceFrom" inputmode="decimal"></label>
+      <label>Preço Por (R$) <input name="priceTo" inputmode="decimal"></label>
+      <label>Categoria <select name="category"></select></label>
+    </div>
+    <label>URL da imagem <input name="imageUrl"></label>
+    <div class="row wrap">
+      <button type="button" class="btn ghost" id="btnPreview">Ver prévia</button>
+    </div>
+    <div id="previewBox" class="preview" hidden>
+      <img id="previewImg" alt="Prévia do card">
+      <pre id="previewCaption"></pre>
+    </div>
+    <div class="row end">
+      <button value="cancel" class="btn ghost">Fechar</button>
+      <button id="btnSaveEdit" value="save" class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

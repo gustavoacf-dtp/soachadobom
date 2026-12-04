@@ -1,0 +1,368 @@
+import crypto from 'node:crypto';
+import type { ServerResponse } from 'node:http';
+import path from 'node:path';
+import fastifyStatic from '@fastify/static';
+import Fastify from 'fastify';
+import { convertLink, resolveUrl, STORE_LABELS, type ConvertContext, type StoreId } from './affiliates/index.ts';
+import { CATEGORY_OPTIONS, isValidCategory } from './categories.ts';
+import { APP_TZ, DATA_DIR, HOST, PANEL_PASSWORD, PUBLIC_DIR, USER_AGENT, WA_AUTH_DIR } from './config.ts';
+import { getKv, openDb, setKv, type Db } from './db.ts';
+import { linksFromFile, MAX_FILE_LINKS, MAX_TEXT_LINKS } from './importer.ts';
+import { runBatch, type LinkResult } from './pipeline.ts';
+import { buildCaption, DEFAULT_TEMPLATE } from './products/caption.ts';
+import { buildCardImage } from './products/image.ts';
+import {
+  countsByStatus,
+  deleteItem,
+  getItem,
+  listDestinations,
+  listItems,
+  removeDestination,
+  setDestinationActive,
+  setStatus,
+  updateItem,
+  upsertDestination,
+  type QueueItem,
+} from './repo.ts';
+import { Scheduler } from './scheduler.ts';
+import {
+  getTemplate,
+  getWatermark,
+  loadAffiliates,
+  maskAffiliates,
+  mergeAffiliates,
+  saveAffiliates,
+  setTemplate,
+  setWatermark,
+} from './settings.ts';
+import { WhatsAppGateway } from './whatsapp/gateway.ts';
+
+class HttpError extends Error {
+  statusCode: number;
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+/** O que já foi validado de verdade em cada programa (mostrado nas configurações). */
+const VALIDATION: Record<StoreId, { ok: boolean; note: string }> = {
+  shopee: { ok: true, note: 'Validado: API oficial devolve o link curto.' },
+  awin: { ok: true, note: 'Validado: Link Builder da Awin devolve o link.' },
+  aliexpress: { ok: true, note: 'Validado: gerado pela Awin (AliExpress BR & LATAM).' },
+  magalu: { ok: true, note: 'Loja validada (abre); confira um produto real antes de divulgar.' },
+  amazon: { ok: false, note: 'Confirme se a tag está correta (as brasileiras costumam terminar em -20).' },
+  mercadolivre: { ok: false, note: 'Formato do link ainda não validado com venda real.' },
+  shein: { ok: false, note: 'Formato do link ainda não validado.' },
+};
+
+export interface AppOptions {
+  db?: Db;
+  gateway?: WhatsAppGateway;
+  fetchFn?: typeof fetch;
+  logger?: boolean | { level: string };
+  publicDir?: string;
+}
+
+export async function createApp(opts: AppOptions = {}) {
+  const db = opts.db ?? openDb(path.join(DATA_DIR, 'app.db'));
+  const fetchFn = opts.fetchFn ?? fetch;
+  let affiliates = loadAffiliates(db);
+  const ctx = {
+    fetchFn,
+    cache: new Map<string, unknown>(),
+    get settings() {
+      return affiliates;
+    },
+  } as ConvertContext;
+
+  // Se o programa caiu no meio de um envio, não sabemos se saiu: marca como falha para você conferir.
+  db.prepare("UPDATE queue SET status = 'failed', error = 'Envio interrompido: confira o canal antes de reenviar.' WHERE status = 'sending'").run();
+
+  function assignConnectionId(phone: string): number {
+    const map = getKv<Record<string, number>>(db, 'wa.connections', {});
+    if (!map[phone]) {
+      map[phone] = Math.max(0, ...Object.values(map)) + 1;
+      setKv(db, 'wa.connections', map);
+    }
+    return map[phone];
+  }
+
+  const gateway =
+    opts.gateway ?? new WhatsAppGateway({ authDir: WA_AUTH_DIR, assignConnectionId, logLevel: process.env.WA_LOG_LEVEL });
+
+  const buildMessage = async (item: QueueItem) => ({
+    image: await buildCardImage(item.imageUrl as string, getWatermark(db), fetchFn),
+    caption: buildCaption(getTemplate(db), item),
+  });
+  const scheduler = new Scheduler({ db, gateway, buildMessage });
+
+  // ---------- eventos em tempo real (SSE) ----------
+  const clients = new Set<ServerResponse>();
+  function broadcast(event: string, data: unknown): void {
+    const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const c of clients) c.write(msg);
+  }
+  gateway.on('status', (s) => broadcast('wa', s));
+  scheduler.on('change', () => {
+    broadcast('scheduler', scheduler.snapshot());
+    broadcast('queue', countsByStatus(db));
+  });
+  const heartbeat = setInterval(() => {
+    for (const c of clients) c.write(': ping\n\n');
+  }, 25_000);
+  heartbeat.unref();
+
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
+
+  app.addHook('onClose', async () => {
+    clearInterval(heartbeat);
+    scheduler.stop();
+    for (const c of clients) c.end();
+    clients.clear();
+  });
+
+  // Proteções do painel: só aceita Host local (contra DNS rebinding) e, se houver senha, exige login.
+  app.addHook('onRequest', async (req, reply) => {
+    if (HOST === '127.0.0.1' || HOST === 'localhost') {
+      const host = (req.headers.host ?? '').toLowerCase();
+      if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return reply.code(403).send({ error: 'Host não permitido.' });
+    }
+    if (PANEL_PASSWORD) {
+      const header = req.headers.authorization ?? '';
+      const given = header.startsWith('Basic ') ? Buffer.from(header.slice(6), 'base64').toString().split(':').slice(1).join(':') : '';
+      const a = crypto.createHash('sha256').update(given).digest();
+      const b = crypto.createHash('sha256').update(PANEL_PASSWORD).digest();
+      if (!crypto.timingSafeEqual(a, b)) {
+        return reply.code(401).header('WWW-Authenticate', 'Basic realm="Só Achado Bom"').send('Autenticação necessária');
+      }
+    }
+  });
+
+  app.setErrorHandler((err: any, _req, reply) => {
+    const status = err.statusCode ?? (err.name === 'AffiliateError' || err.name === 'LimitError' ? 400 : 500);
+    if (status >= 500) app.log.error(err);
+    reply.code(status).send({ error: err.message ?? 'Erro interno.' });
+  });
+
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 8 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  await app.register(fastifyStatic, { root: opts.publicDir ?? PUBLIC_DIR });
+
+  const snapshot = () => ({
+    wa: gateway.status,
+    schedule: scheduler.snapshot(),
+    counts: countsByStatus(db),
+    tz: APP_TZ,
+  });
+
+  app.get('/api/state', async () => snapshot());
+  app.get('/api/categories', async () => ({ categories: CATEGORY_OPTIONS }));
+
+  app.get('/api/events', (req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(': conectado\n\n');
+    clients.add(res);
+    res.write(`event: wa\ndata: ${JSON.stringify(gateway.status)}\n\n`);
+    res.write(`event: scheduler\ndata: ${JSON.stringify(scheduler.snapshot())}\n\n`);
+    res.write(`event: queue\ndata: ${JSON.stringify(countsByStatus(db))}\n\n`);
+    req.raw.on('close', () => clients.delete(res));
+  });
+
+  // ---------- WhatsApp ----------
+  app.post('/api/wa/connect', async (req) => {
+    if ((req.body as any)?.restart) await gateway.restartForQr();
+    else await gateway.start();
+    return gateway.status;
+  });
+  app.post('/api/wa/pair', async (req) => {
+    const phone = String((req.body as any)?.phone ?? '');
+    try {
+      await gateway.requestPairing(phone);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    return gateway.status;
+  });
+  app.post('/api/wa/logout', async () => {
+    await gateway.logout();
+    void gateway.start();
+    return gateway.status;
+  });
+
+  // ---------- destinos (canais e grupos) ----------
+  app.get('/api/destinations', async () => ({ destinations: listDestinations(db) }));
+  app.post('/api/destinations/channel', async (req) => {
+    const link = String((req.body as any)?.link ?? '').trim();
+    if (!link) throw new HttpError(400, 'Cole o link do canal.');
+    let ch;
+    try {
+      ch = await gateway.resolveChannel(link);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    const destination = upsertDestination(db, { jid: ch.jid, type: 'channel', name: ch.name }, true);
+    return { destination, subscribers: ch.subscribers };
+  });
+  app.post('/api/destinations/groups/sync', async () => {
+    let groups;
+    try {
+      groups = await gateway.listGroups();
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    for (const g of groups) upsertDestination(db, { jid: g.jid, type: 'group', name: g.name }, false);
+    return { count: groups.length, destinations: listDestinations(db) };
+  });
+  app.patch('/api/destinations/:id', async (req) => {
+    setDestinationActive(db, Number((req.params as any).id), !!(req.body as any)?.active);
+    return { destinations: listDestinations(db) };
+  });
+  app.delete('/api/destinations/:id', async (req) => {
+    removeDestination(db, Number((req.params as any).id));
+    return { destinations: listDestinations(db) };
+  });
+
+  // ---------- automação ----------
+  app.get('/api/schedule', async () => scheduler.snapshot());
+  app.put('/api/schedule', async (req) => {
+    try {
+      scheduler.saveSettings(req.body);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    return scheduler.snapshot();
+  });
+  app.post('/api/schedule/pause', async () => {
+    scheduler.setRunning(false);
+    return scheduler.snapshot();
+  });
+  app.post('/api/schedule/resume', async () => {
+    scheduler.setRunning(true);
+    return scheduler.snapshot();
+  });
+
+  // ---------- divulgações (manual / em lote) ----------
+  app.post('/api/import', async (req) => {
+    const filename = String((req.query as any)?.filename ?? 'planilha.csv');
+    try {
+      return { links: await linksFromFile(filename, req.body as Buffer) };
+    } catch (e) {
+      if ((e as Error).name === 'LimitError') throw e;
+      throw new HttpError(400, 'Não consegui ler a planilha. Use um .csv ou .xlsx com os links nas células.');
+    }
+  });
+
+  let job: { id: number; total: number; done: number; results: LinkResult[]; finished: boolean } | null = null;
+  app.get('/api/job', async () => ({ job }));
+  app.post('/api/generate', async (req) => {
+    const b = (req.body ?? {}) as any;
+    const text: string[] = Array.isArray(b.textLinks) ? b.textLinks : [];
+    const file: string[] = Array.isArray(b.fileLinks) ? b.fileLinks : [];
+    if (text.length > MAX_TEXT_LINKS) throw new HttpError(400, `O campo de links aceita até ${MAX_TEXT_LINKS} links.`);
+    if (file.length > MAX_FILE_LINKS) throw new HttpError(400, `A planilha aceita até ${MAX_FILE_LINKS} links.`);
+    const links = [...new Set([...text, ...file].map((s) => String(s).trim()).filter(Boolean))];
+    if (!links.length) throw new HttpError(400, 'Cole ou importe pelo menos um link.');
+    if (b.category && b.category !== 'auto' && !isValidCategory(b.category)) throw new HttpError(400, 'Categoria inválida.');
+    if (job && !job.finished) throw new HttpError(409, 'Já existe uma geração em andamento.');
+
+    const current = { id: Date.now(), total: links.length, done: 0, results: [] as LinkResult[], finished: false };
+    job = current;
+    broadcast('job', current);
+    runBatch(links, { db, ctx, userAgent: USER_AGENT }, b.category ?? null, (done, _total, result) => {
+      current.done = done;
+      current.results.push(result);
+      broadcast('job', current);
+      broadcast('queue', countsByStatus(db));
+    })
+      .catch((e) => app.log.error(e))
+      .finally(() => {
+        current.finished = true;
+        broadcast('job', current);
+        broadcast('queue', countsByStatus(db));
+      });
+    return { jobId: current.id, total: links.length };
+  });
+
+  // ---------- fila ----------
+  app.get('/api/queue', async (req) => ({
+    items: listItems(db, ((req.query as any)?.status as string) || undefined),
+    counts: countsByStatus(db),
+  }));
+  app.patch('/api/queue/:id', async (req) => {
+    const body = (req.body ?? {}) as any;
+    if (body.category && !isValidCategory(body.category)) throw new HttpError(400, 'Categoria inválida.');
+    const item = updateItem(db, Number((req.params as any).id), body);
+    if (!item) throw new HttpError(404, 'Item não encontrado.');
+    broadcast('queue', countsByStatus(db));
+    return item;
+  });
+  app.delete('/api/queue/:id', async (req) => {
+    deleteItem(db, Number((req.params as any).id));
+    broadcast('queue', countsByStatus(db));
+    return { ok: true };
+  });
+  app.post('/api/queue/:id/retry', async (req) => {
+    setStatus(db, Number((req.params as any).id), 'pending', null);
+    broadcast('queue', countsByStatus(db));
+    return { ok: true };
+  });
+  app.post('/api/queue/:id/send-now', async (req) => {
+    try {
+      return await scheduler.sendNow(Number((req.params as any).id));
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+  });
+  app.get('/api/queue/:id/caption', async (req) => {
+    const item = getItem(db, Number((req.params as any).id));
+    if (!item) throw new HttpError(404, 'Item não encontrado.');
+    return { caption: buildCaption(getTemplate(db), item) };
+  });
+  app.get('/api/queue/:id/card.jpg', async (req, reply) => {
+    const item = getItem(db, Number((req.params as any).id));
+    if (!item?.imageUrl) throw new HttpError(404, 'Item sem foto.');
+    try {
+      const buf = await buildCardImage(item.imageUrl, getWatermark(db), fetchFn);
+      return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(buf);
+    } catch (e) {
+      throw new HttpError(502, (e as Error).message);
+    }
+  });
+
+  // ---------- configurações ----------
+  const settingsPayload = () => ({
+    affiliates: maskAffiliates(affiliates),
+    template: getTemplate(db),
+    defaultTemplate: DEFAULT_TEMPLATE,
+    watermark: getWatermark(db),
+    validation: Object.fromEntries(Object.entries(VALIDATION).map(([k, v]) => [k, { ...v, label: STORE_LABELS[k as StoreId] }])),
+  });
+  app.get('/api/settings', async () => settingsPayload());
+  app.put('/api/settings', async (req) => {
+    const b = (req.body ?? {}) as any;
+    if (b.affiliates) {
+      affiliates = mergeAffiliates(affiliates, b.affiliates);
+      saveAffiliates(db, affiliates);
+      ctx.cache.clear();
+    }
+    if (typeof b.template === 'string') setTemplate(db, b.template);
+    if (typeof b.watermark === 'string') setWatermark(db, b.watermark);
+    return settingsPayload();
+  });
+  app.post('/api/convert-test', async (req) => {
+    const url = String((req.body as any)?.url ?? '').trim();
+    if (!url) throw new HttpError(400, 'Cole um link para testar.');
+    const finalUrl = await resolveUrl(url, fetchFn, USER_AGENT);
+    const r = await convertLink(finalUrl, ctx);
+    return { finalUrl, store: r.store, affiliateUrl: r.affiliateUrl, method: r.method, warnings: r.warnings };
+  });
+
+  return { app, db, gateway, scheduler, ctx, broadcast };
+}

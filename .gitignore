@@ -1,0 +1,15 @@
+# Credenciais de afiliados e configurações de ambiente
+CLAUDE.md
+.env
+.env.*
+!.env.example
+
+# Sessão do WhatsApp (equivale a estar logado: nunca versionar)
+.wa-auth/
+
+# Banco local (fila, destinos, configurações editadas no painel, que podem conter segredos)
+data/
+
+node_modules/
+spikes/out/
+*.log
